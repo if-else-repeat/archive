@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<style>
+  /* Critical, non-deferred: prevents any flash of unauthenticated/unstyled content */
+  #auth-gate{position:fixed;inset:0;background:#131313;z-index:99999;display:flex;align-items:center;justify-content:center;}
+  #auth-gate .spin{width:34px;height:34px;border:4px solid #353534;border-top-color:#FFFF00;border-radius:50%;animation:spin .7s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  .material-symbols-outlined{opacity:0;}
+  html.fonts-ready .material-symbols-outlined{opacity:1;transition:opacity .15s ease;}
+</style>
+<script>
+  if (document.fonts) { document.fonts.ready.then(function(){ document.documentElement.classList.add("fonts-ready"); }); }
+  else { document.documentElement.classList.add("fonts-ready"); }
+</script>
+<title>Archive — Profile</title>
+<script defer src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400..800&family=Fira+Sans:ital,wght@0,400;0,700;1,400&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<script defer src="/assets/js/tailwind-config.js"></script>
+<link href="/assets/css/brutalist.css" rel="stylesheet"/>
+<script defer src="https://unpkg.com/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-background text-on-surface font-body-md overflow-x-hidden min-h-screen pb-10">
+<div id="auth-gate"><div class="spin"></div></div>
+<div class="noise-overlay"></div>
+
+<div id="archive-header"></div>
+
+<main class="max-w-md mx-auto p-4 md:p-8 pt-6">
+
+  <div class="curved-card p-6 flex items-center gap-4 mb-6">
+    <div class="w-14 h-14 rounded-2xl bg-brut-yellow border-3 border-black flex items-center justify-center font-headline-md text-2xl text-black" id="profile-initial">—</div>
+    <div class="min-w-0">
+      <div class="font-body-md text-primary text-sm truncate" id="profile-email">—</div>
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mt-1">Archivist</div>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-2 gap-3 mb-6">
+    <div class="curved-card p-4">
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Total Kept</div>
+      <div id="stat-total" class="font-headline-md text-primary text-2xl mt-1">0</div>
+    </div>
+    <div class="curved-card p-4">
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Rooms Active</div>
+      <div id="stat-active" class="font-headline-md text-primary text-2xl mt-1">0</div>
+    </div>
+  </div>
+
+  <div class="curved-card p-5 flex items-center justify-between">
+    <span class="font-body-md text-primary text-sm">Sign out</span>
+    <button id="sign-out-btn" class="icon-btn"><span class="material-symbols-outlined">logout</span></button>
+  </div>
+
+</main>
+
+<div id="archive-modal-root"></div>
+
+<script defer src="/assets/js/config.js"></script>
+<script defer src="/assets/js/supabase-client.js"></script>
+<script defer src="/assets/js/auth.js"></script>
+<script defer src="/assets/js/api.js"></script>
+<script defer src="/assets/js/datepicker.js"></script>
+<script defer src="/assets/js/components.js"></script>
+<script defer src="/assets/js/profile.js"></script>
+</body>
+</html>

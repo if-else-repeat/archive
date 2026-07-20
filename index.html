@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<style>
+  /* Critical, non-deferred: prevents any flash of unauthenticated/unstyled content */
+  #auth-gate{position:fixed;inset:0;background:#131313;z-index:99999;display:flex;align-items:center;justify-content:center;}
+  #auth-gate .spin{width:34px;height:34px;border:4px solid #353534;border-top-color:#FFFF00;border-radius:50%;animation:spin .7s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  .material-symbols-outlined{opacity:0;}
+  html.fonts-ready .material-symbols-outlined{opacity:1;transition:opacity .15s ease;}
+</style>
+<script>
+  if (document.fonts) { document.fonts.ready.then(function(){ document.documentElement.classList.add("fonts-ready"); }); }
+  else { document.documentElement.classList.add("fonts-ready"); }
+</script>
+<title>Archive</title>
+<script defer src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400..800&family=Fira+Sans:ital,wght@0,400;0,700;1,400&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<script defer src="/assets/js/tailwind-config.js"></script>
+<link href="/assets/css/brutalist.css" rel="stylesheet"/>
+<script defer src="https://unpkg.com/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-background text-on-surface font-body-md overflow-x-hidden min-h-screen pb-10">
+<div id="auth-gate"><div class="spin"></div></div>
+<div class="noise-overlay"></div>
+
+<div id="archive-header"></div>
+
+<main class="max-w-2xl mx-auto p-4 md:p-8 pt-6">
+  <div id="feed-root"></div>
+</main>
+
+<div id="archive-modal-root"></div>
+
+<script defer src="/assets/js/config.js"></script>
+<script defer src="/assets/js/supabase-client.js"></script>
+<script defer src="/assets/js/auth.js"></script>
+<script defer src="/assets/js/api.js"></script>
+<script defer src="/assets/js/datepicker.js"></script>
+<script defer src="/assets/js/components.js"></script>
+<script defer src="/assets/js/feed.js"></script>
+</body>
+</html>
