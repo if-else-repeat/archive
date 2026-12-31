@@ -7,6 +7,7 @@
 import { safeJson, parseYear, normalizeExternalIds, missingKeyWarning } from "./_lib/normalize.js";
 
 const SIMKL_API = "https://api.simkl.com";
+const SIMKL_USER_AGENT = "ArchivePersonalTracker/1.0 (+https://archive.oldmill.in)";
 
 const SIMKL_TO_ARCHIVE_STATUS = {
   watching: "present",
@@ -28,6 +29,7 @@ function simklHeaders(clientId, accessToken) {
   return {
     "Content-Type": "application/json",
     Accept: "application/json",
+    "User-Agent": SIMKL_USER_AGENT,
     "simkl-api-key": clientId,
     Authorization: `Bearer ${accessToken}`,
   };

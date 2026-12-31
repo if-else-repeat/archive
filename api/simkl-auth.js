@@ -10,9 +10,10 @@
 import crypto from "crypto";
 
 const SIMKL_AUTHORIZE_URL = "https://simkl.com/oauth2/authorize";
-const SIMKL_TOKEN_URL = "https://simkl.com/oauth2/token";
+const SIMKL_TOKEN_URL = "https://api.simkl.com/oauth2/token";
 const SIMKL_SETTINGS_URL = "https://api.simkl.com/users/settings";
 const DEFAULT_REDIRECT_URI = "https://archive.oldmill.in/api/simkl-auth?action=callback";
+const SIMKL_USER_AGENT = "ArchivePersonalTracker/1.0 (+https://archive.oldmill.in)";
 
 const COOKIE_STATE = "simkl_oauth_state";
 const COOKIE_VERIFIER = "simkl_code_verifier";
@@ -33,20 +34,8 @@ function parseCookies(header = "") {
   return out;
 }
 
-function getRedirectUri(req) {
-  const configured = (process.env.SIMKL_REDIRECT_URI || "").trim();
-  if (configured) return configured;
-
-  const host = req.headers?.["x-forwarded-host"] || req.headers?.host || "";
-  if (host && !host.includes("localhost") && !host.startsWith("127.")) {
-    const proto = req.headers?.["x-forwarded-proto"] || "https";
-    return `${proto}://${host}/api/simkl-auth?action=callback`;
-  }
-  if (host) {
-    const proto = req.headers?.["x-forwarded-proto"] || "http";
-    return `${proto}://${host}/api/simkl-auth?action=callback`;
-  }
-  return DEFAULT_REDIRECT_URI;
+function getRedirectUri() {
+  return (process.env.SIMKL_REDIRECT_URI || DEFAULT_REDIRECT_URI).trim();
 }
 
 function isSecureRequest(req) {
@@ -78,6 +67,29 @@ function getQueryParam(req, key) {
   const val = req.query?.[key];
   if (Array.isArray(val)) return String(val[0] || "").trim();
   return String(val || "").trim();
+}
+
+function extractErrorReason(status, rawText) {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed) return `HTTP ${status}`;
+
+  try {
+    const parsed = JSON.parse(trimmed);
+    const msg = parsed?.error_description || parsed?.message || parsed?.error;
+    if (msg) return `HTTP ${status} (${String(msg).slice(0, 180)})`;
+  } catch {
+    // Response is not JSON (e.g., Cloudflare HTML/text block)
+  }
+
+  const stripped = trimmed
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!stripped) return `HTTP ${status}`;
+  return `HTTP ${status} (${stripped.slice(0, 180)})`;
 }
 
 function sendMissingKey(req, res) {
@@ -124,7 +136,7 @@ export default async function handler(req, res) {
     return sendMissingKey(req, res);
   }
 
-  const redirectUri = getRedirectUri(req);
+  const redirectUri = getRedirectUri();
 
   if (action === "login") {
     const state = crypto.randomBytes(24).toString("base64url");
@@ -164,7 +176,7 @@ export default async function handler(req, res) {
     const state = getQueryParam(req, "state");
     const cookies = parseCookies(req.headers?.cookie || "");
     const expectedState = cookies[COOKIE_STATE] || "";
-    const codeVerifier = cookies[COOKIE_VERIFIER] || "";
+    const codeVerifier = (cookies[COOKIE_VERIFIER] || "").trim();
 
     clearCookies(res, secure);
 
@@ -175,14 +187,16 @@ export default async function handler(req, res) {
       return redirectWithHash(res, { simkl_error: "Invalid OAuth state. Please try connecting again." });
     }
     if (!codeVerifier) {
-      return redirectWithHash(res, { simkl_error: "Missing PKCE verifier cookie. Please try connecting again." });
+      return redirectWithHash(res, {
+        simkl_error: "Missing PKCE verifier cookie (simkl_code_verifier). Your browser may have dropped cookies during redirect. Please try connecting again.",
+      });
     }
 
     const tokenBody = {
-      code,
+      grant_type: "authorization_code",
       client_id: clientId,
       redirect_uri: redirectUri,
-      grant_type: "authorization_code",
+      code,
       code_verifier: codeVerifier,
     };
     if (clientSecret) {
@@ -195,13 +209,26 @@ export default async function handler(req, res) {
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
+          "User-Agent": SIMKL_USER_AGENT,
+          "simkl-api-key": clientId,
         },
         body: JSON.stringify(tokenBody),
       });
 
-      const tokenData = await tokenRes.json().catch(() => null);
+      const rawText = await tokenRes.text().catch(() => "");
+      let tokenData = null;
+      if (rawText) {
+        try {
+          tokenData = JSON.parse(rawText);
+        } catch {
+          tokenData = null;
+        }
+      }
+
       if (!tokenRes.ok || !tokenData?.access_token) {
-        const reason = tokenData?.error_description || tokenData?.error || `HTTP ${tokenRes.status}`;
+        const reason = !tokenRes.ok
+          ? extractErrorReason(tokenRes.status, rawText)
+          : "Missing access_token in Simkl response";
         return redirectWithHash(res, { simkl_error: `Simkl token exchange failed: ${reason}` });
       }
 
@@ -214,6 +241,8 @@ export default async function handler(req, res) {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            Accept: "application/json",
+            "User-Agent": SIMKL_USER_AGENT,
             "simkl-api-key": clientId,
             Authorization: `Bearer ${accessToken}`,
           },
