@@ -77,9 +77,18 @@ export default async function handler(req, res) {
   try {
     if (tmdbId && action === "seasons") {
       const out = await tmdb.details("tv", tmdbId);
-      const seasons = out?.result?.seasons || [];
+      const rawSeasons = out?.result?.seasons || [];
+      const seasons = rawSeasons.filter((s) => s.season_number > 0 || (s.season_number === 0 && (s.episode_count || 0) > 0));
+      const mainSeasons = seasons.filter((s) => s.season_number > 0);
+      const totalSeasons = mainSeasons.length;
+      const totalEpisodes = out?.result?.total_units || mainSeasons.reduce((sum, s) => sum + (s.episode_count || 0), 0);
       res.setHeader("Cache-Control", out?.warning ? "no-store" : CACHE_HEADER);
-      return res.status(200).json({ seasons, warning: out?.warning || null });
+      return res.status(200).json({
+        seasons,
+        total_seasons: totalSeasons,
+        total_episodes: totalEpisodes,
+        warning: out?.warning || null,
+      });
     }
 
     if (tmdbId && seasonParam !== "") {
@@ -99,16 +108,40 @@ export default async function handler(req, res) {
         "User-Agent": SIMKL_USER_AGENT,
       };
       if (clientId) headers["simkl-api-key"] = clientId;
-      const endpoint = `${SIMKL_API}/${mediaType}/episodes/${encodeURIComponent(simklId)}?extended=full${clientId ? `&client_id=${encodeURIComponent(clientId)}` : ""}`;
-      const resp = await fetch(endpoint, { headers });
-      if (!resp.ok) {
-        res.setHeader("Cache-Control", "no-store");
-        return res.status(200).json({ seasons: [], warning: `Simkl episodes HTTP ${resp.status}` });
+      const qs = clientId ? `&client_id=${encodeURIComponent(clientId)}` : "";
+
+      // Check Simkl show summary in parallel to discover TMDB ID if missing locally
+      const detailUrl = `${SIMKL_API}/${mediaType}/${encodeURIComponent(simklId)}?extended=full${qs}`;
+      const episodesUrl = `${SIMKL_API}/${mediaType}/episodes/${encodeURIComponent(simklId)}?extended=full${qs}`;
+      const [detailResp, epResp] = await Promise.all([
+        fetch(detailUrl, { headers }).catch(() => null),
+        fetch(episodesUrl, { headers }).catch(() => null),
+      ]);
+
+      let resolvedTmdbId = null;
+      if (detailResp && detailResp.ok) {
+        const detailData = await safeJson(detailResp);
+        if (detailData?.ids?.tmdb) resolvedTmdbId = String(detailData.ids.tmdb);
       }
-      const data = await safeJson(resp);
-      const seasons = groupSimklEpisodes(data);
+
+      if (!epResp || !epResp.ok) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(200).json({
+          seasons: [],
+          tmdb_id: resolvedTmdbId,
+          warning: epResp ? `Simkl episodes HTTP ${epResp.status}` : "Simkl request failed",
+        });
+      }
+      const data = await safeJson(epResp);
+      const seasons = groupSimklEpisodes(data).filter((s) => s.season_number > 0 || (s.episode_count || 0) > 0);
+      const mainSeasons = seasons.filter((s) => s.season_number > 0);
       res.setHeader("Cache-Control", CACHE_HEADER);
-      return res.status(200).json({ seasons });
+      return res.status(200).json({
+        seasons,
+        tmdb_id: resolvedTmdbId,
+        total_seasons: mainSeasons.length,
+        total_episodes: mainSeasons.reduce((sum, s) => sum + (s.episode_count || 0), 0),
+      });
     }
 
     return res.status(200).json({ season: null, seasons: [], warning: "Provide tmdb or simkl ID" });

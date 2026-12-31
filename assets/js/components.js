@@ -275,12 +275,12 @@ window.ArchiveUI = (function () {
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M16.5 3.5l4 4L7 21H3v-4L16.5 3.5z"/><path d="M13.5 6.5l4 4"/></svg>`;
   }
 
-  function edgeEditTabHTML() {
-    return `<button type="button" class="edge-edit-tab js-open-edit" aria-label="Edit item" title="Edit">${pencilIconSVG()}</button>`;
+  function editButtonHTML() {
+    return `<button type="button" class="detail-edit-btn js-open-edit" aria-label="Edit item" title="Edit">${pencilIconSVG()}</button>`;
   }
 
-  function editButtonHTML() {
-    return edgeEditTabHTML();
+  function edgeEditTabHTML() {
+    return editButtonHTML();
   }
 
   function wireEditButton(itemData, categorySlug) {

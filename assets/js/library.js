@@ -530,8 +530,6 @@ function folderCardHTML(cat, count, color) {
 
 async function renderFolderGrid() {
   closeFilterDrawer();
-  const edgeSlot = document.getElementById("detail-edge-slot");
-  if (edgeSlot) edgeSlot.innerHTML = "";
   ArchiveUI.setHeaderContext({ category: null, showFilter: true, addPreset: "" });
   const root = document.getElementById("library-root");
   const [counts, lists, allItems] = await Promise.all([
@@ -717,8 +715,6 @@ function infoCardHTML(item, cat, color) {
 
 async function renderRoom(slug) {
   closeFilterDrawer();
-  const edgeSlot = document.getElementById("detail-edge-slot");
-  if (edgeSlot) edgeSlot.innerHTML = "";
   const cat = window.ArchiveConfigHelpers.categoryFor(slug);
   const root = document.getElementById("library-root");
   if (!cat) {
@@ -859,11 +855,13 @@ function detailSizeFact(data, mediaKey) {
   }
   if (key === "tv" || key === "tv-shows" || key === "anime") {
     const regularSeasons = (data.seasons || []).filter((s) => s.season_number > 0);
-    if (regularSeasons.length && data.total_units) {
-      return ["Seasons", `${regularSeasons.length} (${data.total_units} ep)`];
+    const sCount = regularSeasons.length || Number(data.total_seasons || 0);
+    const epCount = Number(data.total_episodes || 0) || Number(data.total_units || 0) || regularSeasons.reduce((sum, s) => sum + Number(s.episode_count || 0), 0);
+    if (sCount && epCount) {
+      return ["Seasons", `${sCount} (${epCount} ep)`];
     }
-    if (regularSeasons.length) return ["Seasons", `${regularSeasons.length}`];
-    if (data.total_units) return ["Episodes", `${data.total_units} ep`];
+    if (sCount) return ["Seasons", `${sCount}`];
+    if (epCount) return ["Episodes", `${epCount} ep`];
     return null;
   }
   if (key === "book" || key === "books" || key === "manga" || key === "comic" || key === "comics") {
@@ -887,11 +885,21 @@ function detailThoughtHTML(log) {
 }
 
 function buildEffectiveSeasons(data) {
-  const existing = Array.isArray(data.seasons) ? [...data.seasons] : [];
+  const existing = Array.isArray(data.seasons)
+    ? data.seasons.filter((s) => s.season_number > 0 || (s.season_number === 0 && ((s.episode_count || 0) > 0 || (s.episodes?.length || 0) > 0 || (s.watched_episodes?.length || 0) > 0)))
+    : [];
   if (existing.length) {
-    return existing.sort((a, b) => a.season_number - b.season_number);
+    return [...existing].sort((a, b) => a.season_number - b.season_number);
   }
-  const total = Number(data.total_units || 0);
+  // Never synthesize a fake 1-season array for remote TMDB/Simkl items; let ensureTvSeasons load true seasons
+  const hasRemoteId = Boolean(
+    data.external_ids?.tmdb ||
+    data.external_ids?.simkl ||
+    ((data.source === "tmdb" || data.source === "simkl") && data.external_id)
+  );
+  if (hasRemoteId) return [];
+
+  const total = Number(data.total_episodes || data.total_units || 0);
   if (total > 0) {
     const isPast = window.ArchiveConfigHelpers.normalizeStatus(data.status) === "past";
     return [{
@@ -899,7 +907,7 @@ function buildEffectiveSeasons(data) {
       name: "Season 1",
       episode_count: total,
       air_date: null,
-      completed_at: isPast ? (data.completed_at || null) : null,
+      completed_at: null,
       watched_at_map: {},
       poster_url: null,
       watched_episodes: isPast ? Array.from({ length: total }, (_, i) => i + 1) : [],
@@ -910,11 +918,7 @@ function buildEffectiveSeasons(data) {
 }
 
 function epCheckSVG() {
-  return `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5"/></svg>`;
-}
-
-function epThoughtSVG() {
-  return `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+  return `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5"/></svg>`;
 }
 
 function renderSeasonTrackerHTML(data) {
@@ -948,22 +952,25 @@ function renderSeasonTrackerHTML(data) {
   activeSeasonByItem.set(data.id, activeNum);
 
   const activeSeason = seasons.find((s) => s.season_number === activeNum) || seasons[0];
-  const watchedSet = new Set(activeSeason.watched_episodes || []);
-  const watchedAtMap = activeSeason.watched_at_map || {};
+  const epNotes = data.progress_map?.episode_notes || {};
   const episodesList = Array.isArray(activeSeason.episodes) && activeSeason.episodes.length
     ? activeSeason.episodes
-    : Array.from({ length: Math.max(activeSeason.episode_count || 0, watchedSet.size) }, (_, i) => ({
+    : Array.from({ length: Math.max(activeSeason.episode_count || 0, 0) }, (_, i) => ({
         episode_number: i + 1,
         name: `Episode ${i + 1}`,
         air_date: null,
         runtime: null,
       }));
+  const totalEp = episodesList.length || Number(activeSeason.episode_count || 0);
+  // Strictly clamp watched episodes to valid 1..totalEp so display can never show overflow like 26 / 10
+  const validWatchedSet = new Set(
+    (activeSeason.watched_episodes || []).map(Number).filter((n) => Number.isFinite(n) && n >= 1 && (totalEp === 0 || n <= totalEp))
+  );
+  const watchedAtMap = activeSeason.watched_at_map || {};
   const airedNums = window.ArchiveAPI.airedEpisodeNumbersForSeason
-    ? window.ArchiveAPI.airedEpisodeNumbersForSeason({ ...activeSeason, episodes: episodesList, episode_count: episodesList.length }, todayStr)
+    ? window.ArchiveAPI.airedEpisodeNumbersForSeason({ ...activeSeason, episodes: episodesList, episode_count: totalEp }, todayStr)
     : episodesList.filter((ep) => isAiredFn(ep, todayStr)).map((ep) => Number(ep.episode_number));
-  const totalEp = episodesList.length || activeSeason.episode_count || 0;
-  const allAiredWatched = airedNums.length > 0 && airedNums.every((n) => watchedSet.has(n));
-  const epNotes = data.progress_map?.episode_notes || {};
+  const allAiredWatched = airedNums.length > 0 && airedNums.every((n) => validWatchedSet.has(n));
   const seasonLabel = activeSeason.season_number === 0 ? "Specials" : `Season ${activeSeason.season_number}`;
   const seasonDate = activeSeason.completed_at ? formatDetailDate(activeSeason.completed_at) : "";
 
@@ -979,10 +986,13 @@ function renderSeasonTrackerHTML(data) {
       <div class="season-head-bar">
         <div class="min-w-0 truncate">
           <span class="season-head-title">${ArchiveUI.esc(seasonLabel)}</span>
-          <span class="season-head-count">${watchedSet.size} / ${totalEp}${seasonDate ? " / " + ArchiveUI.esc(seasonDate) : ""}</span>
+          <span class="season-head-count">${validWatchedSet.size} / ${totalEp}${seasonDate ? " / " + ArchiveUI.esc(seasonDate) : ""}</span>
         </div>
-        <button type="button" class="season-mark-btn js-season-mark-all ${allAiredWatched ? "is-done" : ""}" data-season="${activeSeason.season_number}" data-watched="${allAiredWatched ? "0" : "1"}" data-fallback-count="${totalEp}" title="${allAiredWatched ? "Click to unmark season" : "Mark all aired episodes watched"}">
-          ${allAiredWatched ? "Season Watched" : "Mark Season Watched"}
+        <button type="button" class="season-all-check js-season-mark-all ${allAiredWatched ? "is-done" : ""}" data-season="${activeSeason.season_number}" data-watched="${allAiredWatched ? "0" : "1"}" data-fallback-count="${totalEp}" aria-label="${allAiredWatched ? "Unmark all episodes in " : "Mark all aired episodes in "}${ArchiveUI.esc(seasonLabel)}" aria-pressed="${allAiredWatched}">
+          <span class="season-all-label">All</span>
+          <span class="season-all-box-wrap">
+            <span class="ep-check-box ${allAiredWatched ? "checked" : ""}">${allAiredWatched ? epCheckSVG() : ""}</span>
+          </span>
         </button>
       </div>
 
@@ -990,10 +1000,10 @@ function renderSeasonTrackerHTML(data) {
         ${episodesList.length
           ? episodesList.map((ep) => {
               const epNum = Number(ep.episode_number || 0);
-              const isWatched = watchedSet.has(epNum);
+              const isWatched = validWatchedSet.has(epNum);
               const aired = isAiredFn(ep, todayStr);
               const code = window.ArchiveAPI.episodeCode(activeSeason.season_number, epNum);
-              const savedNote = epNotes[code] || "";
+              const hasNote = Boolean(epNotes[code]);
               const epTitle = ep.name || `Episode ${epNum}`;
               const eLabel = `E${String(epNum).padStart(2, "0")}`;
               const metaParts = [];
@@ -1003,15 +1013,12 @@ function renderSeasonTrackerHTML(data) {
               if (epWatchedDate && !ep.air_date) metaParts.push(`Watched ${epWatchedDate}`);
               return `
                 <div class="ep-row">
-                  <button type="button" class="ep-check js-ep-toggle ${isWatched ? "checked" : ""}" data-season="${activeSeason.season_number}" data-ep="${epNum}" aria-label="Mark ${ArchiveUI.esc(code)} ${isWatched ? "unwatched" : "watched"}" aria-pressed="${isWatched}">
-                    ${isWatched ? epCheckSVG() : ""}
-                  </button>
-                  <div class="ep-info js-ep-toggle-area" data-season="${activeSeason.season_number}" data-ep="${epNum}">
-                    <div class="ep-title-line"><span class="ep-code">${ArchiveUI.esc(eLabel)}</span>${ArchiveUI.esc(epTitle)}${!aired ? `<span class="ep-unaired-tag">Unaired</span>` : ""}</div>
+                  <button type="button" class="ep-info js-ep-open-notes" data-code="${ArchiveUI.esc(code)}" data-ep-title="${ArchiveUI.esc(epTitle)}" aria-label="Thoughts for ${ArchiveUI.esc(code)}">
+                    <div class="ep-title-line"><span class="ep-code">${ArchiveUI.esc(eLabel)}</span>${ArchiveUI.esc(epTitle)}${hasNote ? `<span class="ep-note-dot" title="Has note" aria-label="Has note"></span>` : ""}${!aired ? `<span class="ep-unaired-tag">Unaired</span>` : ""}</div>
                     ${metaParts.length ? `<div class="ep-meta-line">${ArchiveUI.esc(metaParts.join(" / "))}</div>` : ""}
-                  </div>
-                  <button type="button" class="ep-note-btn js-ep-note ${savedNote ? "has-note" : ""}" data-code="${ArchiveUI.esc(code)}" data-ep-title="${ArchiveUI.esc(epTitle)}" aria-label="Thought for ${ArchiveUI.esc(code)}" title="${savedNote ? "Edit episode thought" : "Add episode thought"}">
-                    ${epThoughtSVG()}
+                  </button>
+                  <button type="button" class="ep-check-zone js-ep-toggle" data-season="${activeSeason.season_number}" data-ep="${epNum}" aria-label="Mark ${ArchiveUI.esc(code)} ${isWatched ? "unwatched" : "watched"}" aria-pressed="${isWatched}">
+                    <span class="ep-check-box ${isWatched ? "checked" : ""}">${isWatched ? epCheckSVG() : ""}</span>
                   </button>
                 </div>`;
             }).join("")
@@ -1029,13 +1036,24 @@ async function maybeLazyFetchEpisodes(data, category, itemSlug, seasonNumber) {
   if (!hasTmdb && !hasSimkl) return;
 
   const seasons = data.seasons || [];
-  if (!seasons.length) {
+  const mainSeasons = seasons.filter((s) => s.season_number >= 1);
+  const hasOverflow = mainSeasons.some((s) => {
+    const maxEp = Array.isArray(s.episodes) && s.episodes.length ? s.episodes.length : Number(s.episode_count || 0);
+    return maxEp > 0 && (s.watched_episodes || []).some((n) => n > maxEp);
+  });
+
+  // Always check authoritative TMDB/Simkl season list once per session if empty, stuck at <=1 season, or overflowing
+  const needsSeasonSync = !mainSeasons.length || mainSeasons.length <= 1 || hasOverflow;
+  if (needsSeasonSync) {
     const key = `${data.id}:all`;
-    if (attemptedSeasonFetch.has(key)) return;
-    attemptedSeasonFetch.add(key);
-    const loaded = await window.ArchiveAPI.ensureTvSeasons(data.id);
-    if (loaded && loaded.length) renderItem(category, itemSlug);
-    return;
+    if (!attemptedSeasonFetch.has(key)) {
+      attemptedSeasonFetch.add(key);
+      const loaded = await window.ArchiveAPI.ensureTvSeasons(data.id);
+      if (loaded && loaded.length) {
+        renderItem(category, itemSlug);
+        return;
+      }
+    }
   }
 
   const target = seasons.find((s) => s.season_number === Number(seasonNumber));
@@ -1056,9 +1074,7 @@ async function renderItem(category, itemSlug) {
 
   const cat = window.ArchiveConfigHelpers.categoryFor(category);
   const root = document.getElementById("library-root");
-  const edgeSlot = document.getElementById("detail-edge-slot");
   if (!cat) {
-    if (edgeSlot) edgeSlot.innerHTML = "";
     ArchiveUI.setHeaderContext({ category: null, showFilter: false, addPreset: "" });
     root.innerHTML = `<div class="folder-empty">ITEM NOT FOUND</div>`;
     return;
@@ -1071,12 +1087,11 @@ async function renderItem(category, itemSlug) {
 
   let data = await window.ArchiveAPI.fetchItemBySlug(category, itemSlug);
   if (!data) {
-    if (edgeSlot) edgeSlot.innerHTML = "";
     root.innerHTML = `<div class="folder-empty">ITEM NOT FOUND</div>`;
     return;
   }
 
-  // Hydrate / backfill aired watched episodes on load (e.g. Watched show like Dororo, season completed_at, legacy flat progress)
+  // Hydrate / repair / backfill aired watched episodes on load without stamping today's date
   if (window.ArchiveAPI.hydrateEpisodeTicks) {
     const hydrated = await window.ArchiveAPI.hydrateEpisodeTicks(data.id);
     if (hydrated) data = hydrated;
@@ -1105,10 +1120,7 @@ async function renderItem(category, itemSlug) {
   const showSourceLink = Boolean(data.source_url && /^https?:\/\//i.test(data.source_url));
   const openLinkLabel = aspectKey === "youtube" || aspectKey === "youtube_short" ? "Watch on YouTube" : "Open Link";
 
-  if (edgeSlot) edgeSlot.innerHTML = ArchiveUI.edgeEditTabHTML();
-
   root.innerHTML = `
-    ${edgeSlot ? "" : ArchiveUI.edgeEditTabHTML()}
     <div class="detail-wrap">
       <div class="detail-hero ${isLandscape ? "is-landscape" : ""}">
         <div class="detail-poster-frame ${isLandscape ? "is-landscape" : isShort ? "is-short" : ""} ${ratioClass}">
@@ -1116,7 +1128,10 @@ async function renderItem(category, itemSlug) {
           ${ArchiveUI.posterEditButtonHTML()}
         </div>
         <div class="detail-info-col">
-          <h1 class="detail-title">${ArchiveUI.esc(data.title)}${displayYear ? ` <span class="title-year">(${ArchiveUI.esc(displayYear)})</span>` : ""}</h1>
+          <div class="detail-title-row">
+            <h1 class="detail-title">${ArchiveUI.esc(data.title)}${displayYear ? ` <span class="title-year">(${ArchiveUI.esc(displayYear)})</span>` : ""}</h1>
+            ${ArchiveUI.editButtonHTML()}
+          </div>
           <div class="detail-status-row">
             <div class="detail-status-wrap">
               <button type="button" id="detail-status-btn" class="detail-status-btn" aria-haspopup="menu" aria-expanded="false">
@@ -1248,7 +1263,8 @@ async function renderItem(category, itemSlug) {
   });
 
   root.querySelectorAll(".js-season-mark-all").forEach((btn) => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
       const sNum = Number(btn.dataset.season);
       const watched = btn.dataset.watched === "1";
       const fallbackCount = Number(btn.dataset.fallbackCount || 0);
@@ -1257,23 +1273,22 @@ async function renderItem(category, itemSlug) {
     });
   });
 
-  const handleEpisodeToggle = async (el) => {
-    const sNum = Number(el.dataset.season);
-    const eNum = Number(el.dataset.ep);
-    await window.ArchiveAPI.toggleEpisodeWatched(data.id, sNum, eNum);
-    renderItem(category, itemSlug);
-  };
+  // Right-side checkbox ONLY toggles watched/unwatched (never opens Thoughts)
   root.querySelectorAll(".js-ep-toggle").forEach((btn) => {
-    btn.addEventListener("click", () => handleEpisodeToggle(btn));
-  });
-  root.querySelectorAll(".js-ep-toggle-area").forEach((area) => {
-    area.addEventListener("click", () => handleEpisodeToggle(area));
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const sNum = Number(btn.dataset.season);
+      const eNum = Number(btn.dataset.ep);
+      await window.ArchiveAPI.toggleEpisodeWatched(data.id, sNum, eNum);
+      renderItem(category, itemSlug);
+    });
   });
 
-  root.querySelectorAll(".js-ep-note").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const code = btn.dataset.code;
-      const epTitle = btn.dataset.epTitle || "";
+  // Episode row body ONLY opens Thoughts hide-up popup (never toggles watched)
+  root.querySelectorAll(".js-ep-open-notes").forEach((row) => {
+    row.addEventListener("click", () => {
+      const code = row.dataset.code;
+      const epTitle = row.dataset.epTitle || "";
       const currentVal = data.progress_map?.episode_notes?.[code] || "";
       ArchiveUI.openThoughtSheet({
         title: code,
@@ -1293,7 +1308,7 @@ async function renderItem(category, itemSlug) {
     });
   });
 
-  // Trigger lazy episode title lookup in background for active season
+  // Trigger lazy authoritative season & episode lookup in background
   const activeSeasonNum = activeSeasonByItem.get(data.id);
   maybeLazyFetchEpisodes(data, category, itemSlug, activeSeasonNum).catch(() => {});
 }

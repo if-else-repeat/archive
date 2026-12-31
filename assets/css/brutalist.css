@@ -1209,14 +1209,40 @@ body::before {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-right: 26px;
 }
-@media (min-width: 768px){
-  .detail-info-col{
-    padding-right: 0;
-  }
+.detail-title-row{
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.detail-edit-btn{
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  background: #141414;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: #f8f0dc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.detail-edit-btn:hover,
+.detail-edit-btn:active{
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.detail-edit-btn svg{
+  width: 16px;
+  height: 16px;
+  display: block;
 }
 .detail-title{
+  flex: 1 1 0%;
   font-family: 'Bricolage Grotesque', sans-serif;
   font-weight: 800;
   font-size: 20px;
@@ -1443,8 +1469,9 @@ body::before {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 0 0 12px;
   background: var(--surface);
   border: 1px solid var(--border-color);
   border-bottom: 0;
@@ -1463,8 +1490,45 @@ body::before {
   color: #9a9890;
   margin-left: 8px;
 }
+.season-all-check{
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: #9a9890;
+}
+.season-all-check:hover{
+  color: var(--accent);
+}
+.season-all-check:hover .ep-check-box{
+  border-color: var(--accent);
+}
+.season-all-label{
+  font-family: 'Space Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  padding-right: 2px;
+  line-height: 1;
+}
+.season-all-check.is-done .season-all-label{
+  color: var(--accent);
+}
+.season-all-box-wrap{
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .season-mark-btn{
   flex-shrink: 0;
+  margin: 6px 10px 6px 0;
   padding: 5px 9px;
   background: #1c1b1b;
   color: #e5e2e1;
@@ -1487,39 +1551,55 @@ body::before {
 }
 .ep-row{
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
+  align-items: center;
+  padding: 0;
   border-bottom: 1px solid var(--border-color);
 }
 .ep-row:last-child{
   border-bottom: 0;
 }
-.ep-check{
+.ep-info{
+  flex: 1 1 0%;
+  min-width: 0;
+  padding: 10px 8px 10px 12px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  text-align: left;
+}
+.ep-info:hover{
+  background: #181817;
+}
+.ep-check-zone{
   flex-shrink: 0;
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
+  width: 40px;
+  min-height: 40px;
+  align-self: stretch;
   padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.ep-check-zone:hover .ep-check-box{
+  border-color: var(--accent);
+}
+.ep-check-box{
+  width: 20px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--surface);
   border: 1px solid #555;
   color: #000;
-  cursor: pointer;
+  flex-shrink: 0;
 }
-.ep-check:hover{
-  border-color: var(--accent);
-}
-.ep-check.checked{
+.ep-check-box.checked{
   background: var(--accent);
   border-color: var(--accent);
-}
-.ep-info{
-  flex: 1 1 0%;
-  min-width: 0;
-  cursor: pointer;
 }
 .ep-title-line{
   font-family: 'Fira Sans', sans-serif;
@@ -1534,32 +1614,19 @@ body::before {
   color: var(--accent);
   margin-right: 6px;
 }
+.ep-note-dot{
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+  margin-left: 6px;
+  vertical-align: middle;
+}
 .ep-meta-line{
   font-family: 'Space Mono', monospace;
   font-size: 10px;
   color: #8c9479;
   margin-top: 2px;
-}
-.ep-note-btn{
-  flex-shrink: 0;
-  width: 30px;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: 1px solid transparent;
-  color: #7c7a74;
-  cursor: pointer;
-}
-.ep-note-btn:hover{
-  border-color: var(--border-color);
-  color: #f8f0dc;
-}
-.ep-note-btn.has-note{
-  color: var(--accent);
-  border-color: #3d3d18;
-  background: #1d1d12;
 }
 .ep-empty-state{
   padding: 16px 12px;
@@ -1606,34 +1673,6 @@ body::before {
 .detail-thought-card:last-child{
   margin-bottom: 0;
 }
-
-/* ===== Right-Edge Docked C-Shaped Pencil-Only Edit Tab (scrolls with page) ===== */
-.edge-edit-tab{
-  position: absolute;
-  right: 0;
-  top: 6px;
-  z-index: 40;
-  border-radius: 9999px 0 0 9999px;
-  border: 1px solid var(--border-color);
-  border-right: 0;
-  background: #141414;
-  color: #f8f0dc;
-  padding: 5px 7px 5px 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  line-height: 1;
-}
-.edge-edit-tab:hover{
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.edge-edit-tab svg{
-  width: 13px;
-  height: 13px;
-  display: block;
-}
 .ep-unaired-tag{
   display: inline-block;
   margin-left: 6px;
@@ -1645,11 +1684,6 @@ body::before {
   text-transform: uppercase;
   letter-spacing: .04em;
   vertical-align: middle;
-}
-.season-mark-btn.is-done{
-  border-color: #3d3d18;
-  color: var(--accent);
-  background: #1d1d12;
 }
 
 /* ===== Non-Floating Bottom-Anchored Sheets (Edit, Episode Thought, Log Thought) ===== */

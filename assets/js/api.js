@@ -314,31 +314,57 @@ window.ArchiveAPI = (function () {
     return { seasons, progressMap, episodesWatched };
   }
 
+  function seasonMaxEpisode(season) {
+    if (!season) return 0;
+    if (Array.isArray(season.episodes) && season.episodes.length) {
+      const maxNum = Math.max(...season.episodes.map((e) => Number(e.episode_number || 0)));
+      return Math.max(maxNum, season.episodes.length, 0);
+    }
+    return Math.max(Number(season.episode_count || 0), 0);
+  }
+
+  function filterValidSeasons(seasons) {
+    return (Array.isArray(seasons) ? seasons : []).filter((s) => {
+      if (s.season_number > 0) return true;
+      if (s.season_number === 0) {
+        return (s.episode_count || 0) > 0 || (Array.isArray(s.episodes) && s.episodes.length > 0) || (Array.isArray(s.watched_episodes) && s.watched_episodes.length > 0);
+      }
+      return false;
+    });
+  }
+
   function backfillWatchedEpisodes(item, todayStr = localTodayStr()) {
     if (!item) return { seasons: [], progressMap: null, episodesWatched: 0, changed: false };
     const mt = String(item.media_type || item.category || "").toLowerCase();
     const isEpisodic = mt === "tv" || mt === "anime" || item.category === "tv-shows" || item.category === "anime";
     if (!isEpisodic) return { seasons: item.seasons || [], progressMap: item.progress_map, episodesWatched: 0, changed: false };
 
-    let seasons = normalizeSeasonArray(item.seasons || []);
+    const hasRemoteId = Boolean(
+      item.external_ids?.tmdb ||
+      item.external_ids?.simkl ||
+      ((item.source === "tmdb" || item.source === "simkl") && item.external_id)
+    );
+    const rawSeasonsLen = Array.isArray(item.seasons) ? item.seasons.length : 0;
+    let seasons = filterValidSeasons(normalizeSeasonArray(item.seasons || []));
     const pm = item.progress_map && typeof item.progress_map === "object"
       ? item.progress_map
       : { seasons: {}, specials: [], episode_notes: {} };
     const status = normalizeStatus(item.status);
-    const totalUnits = Number(item.total_units || 0);
+    const totalUnits = Number(item.total_episodes || item.total_units || 0);
     const flatProgress = Math.max(Number(item.progress || 0), Number(item.derived?.episodes_watched || 0));
-    let changed = false;
+    let changed = seasons.length !== rawSeasonsLen;
 
-    // Synthesize Season 1 if no seasons exist yet but we have total_units or flat progress
-    if (!seasons.length) {
-      const targetCount = status === "past" ? Math.max(totalUnits, flatProgress) : Math.max(totalUnits, flatProgress);
+    // Only synthesize a fallback Season 1 for manual items with NO TMDB/Simkl ID.
+    // Synthesizing Season 1 for remote items previously blocked ensureTvSeasons from fetching S2, S3, etc.
+    if (!seasons.length && !hasRemoteId) {
+      const targetCount = Math.max(totalUnits, flatProgress);
       if (targetCount > 0 && (status === "past" || flatProgress > 0)) {
         seasons = [{
           season_number: 1,
           name: "Season 1",
           episode_count: targetCount,
           air_date: null,
-          completed_at: status === "past" ? (item.completed_at || null) : null,
+          completed_at: null,
           watched_at_map: {},
           poster_url: null,
           watched_episodes: [],
@@ -348,38 +374,91 @@ window.ArchiveAPI = (function () {
       }
     }
 
+    const mainSeasons = seasons.filter((s) => s.season_number >= 1).sort((a, b) => a.season_number - b.season_number);
+
+    // Repair pass: detect overflow (e.g. watched_episodes [1..26] on a 10-episode Season 1)
+    let hasOverflow = false;
+    let rawMainWatchedPool = 0;
+    for (const s of mainSeasons) {
+      const maxEp = seasonMaxEpisode(s);
+      const watched = Array.isArray(s.watched_episodes) ? s.watched_episodes : [];
+      rawMainWatchedPool += watched.length;
+      if (maxEp > 0 && (watched.length > maxEp || watched.some((n) => n > maxEp || n < 1))) {
+        hasOverflow = true;
+      }
+    }
+
+    if (hasOverflow) {
+      changed = true;
+      let pool = Math.max(rawMainWatchedPool, flatProgress);
+      for (const s of mainSeasons) {
+        const maxEp = seasonMaxEpisode(s);
+        // Preserve any valid watched_at_map entries strictly within 1..maxEp
+        if (s.watched_at_map && maxEp > 0) {
+          const cleanMap = {};
+          for (const [k, v] of Object.entries(s.watched_at_map)) {
+            const epNum = Number(k);
+            if (Number.isFinite(epNum) && epNum >= 1 && epNum <= maxEp) {
+              cleanMap[String(epNum)] = v;
+            }
+          }
+          s.watched_at_map = cleanMap;
+        }
+        s.watched_episodes = [];
+      }
+
+      if (status !== "past" && pool > 0) {
+        for (const s of mainSeasons) {
+          if (pool <= 0) break;
+          const maxEp = seasonMaxEpisode(s);
+          const aired = airedEpisodeNumbersForSeason(s, todayStr).filter((n) => maxEp === 0 || n <= maxEp);
+          const picked = aired.slice(0, pool);
+          s.watched_episodes = picked;
+          pool -= picked.length;
+        }
+      }
+    }
+
     // Rule 1 & 2: Auto-tick all aired episodes in main seasons if show is Watched (past)
-    // OR if a specific main season has completed_at set. Never auto-tick Specials (season 0).
-    for (const s of seasons) {
-      if (s.season_number < 1) continue;
+    // OR if a specific main season already has completed_at set.
+    // Never stamp completed_at = today during backfill, and never auto-tick Specials (season 0).
+    for (const s of mainSeasons) {
+      const maxEp = seasonMaxEpisode(s);
       const pmSeason = pm.seasons?.[String(s.season_number)];
-      const seasonCompleted = Boolean(s.completed_at || pmSeason?.completed_at);
+      if (pmSeason?.completed_at && !s.completed_at) {
+        s.completed_at = pmSeason.completed_at;
+      }
+      const seasonCompleted = Boolean(s.completed_at);
       if (status === "past" || seasonCompleted) {
-        const aired = airedEpisodeNumbersForSeason(s, todayStr);
+        const aired = airedEpisodeNumbersForSeason(s, todayStr).filter((n) => maxEp === 0 || n <= maxEp);
         if (aired.length) {
-          const prevSet = new Set(s.watched_episodes || []);
-          const nextSet = new Set(prevSet);
+          const prevClean = (s.watched_episodes || []).filter((n) => n >= 1 && (maxEp === 0 || n <= maxEp));
+          const nextSet = new Set(prevClean);
           for (const epNum of aired) nextSet.add(epNum);
-          if (nextSet.size !== prevSet.size) {
-            s.watched_episodes = [...nextSet].sort((a, b) => a - b);
+          const nextArr = [...nextSet].sort((a, b) => a - b);
+          if (JSON.stringify(nextArr) !== JSON.stringify(s.watched_episodes || [])) {
+            s.watched_episodes = nextArr;
             changed = true;
           }
         }
-        if (pmSeason?.completed_at && !s.completed_at) {
-          s.completed_at = pmSeason.completed_at;
+      } else if (maxEp > 0) {
+        const clamped = (s.watched_episodes || []).filter((n) => n >= 1 && n <= maxEp);
+        if (clamped.length !== (s.watched_episodes || []).length) {
+          s.watched_episodes = clamped;
+          changed = true;
         }
       }
     }
 
     // Rule 3: Legacy flat progress (e.g. progress: 12 with empty progress_map)
-    // Distribute sequentially across main seasons (skipping unaired episodes and specials).
-    const mainSeasons = seasons.filter((s) => s.season_number >= 1).sort((a, b) => a.season_number - b.season_number);
+    // Distribute sequentially across main seasons, strictly clamped to 1..maxEp and aired only.
     const currentMainCount = mainSeasons.reduce((sum, s) => sum + (s.watched_episodes?.length || 0), 0);
-    if (status !== "past" && flatProgress > currentMainCount && mainSeasons.length) {
+    if (status !== "past" && !hasOverflow && flatProgress > currentMainCount && mainSeasons.length) {
       let remaining = flatProgress - currentMainCount;
       for (const s of mainSeasons) {
         if (remaining <= 0) break;
-        const aired = airedEpisodeNumbersForSeason(s, todayStr);
+        const maxEp = seasonMaxEpisode(s);
+        const aired = airedEpisodeNumbersForSeason(s, todayStr).filter((n) => maxEp === 0 || n <= maxEp);
         if (!aired.length) continue;
         const set = new Set(s.watched_episodes || []);
         for (const epNum of aired) {
@@ -394,7 +473,11 @@ window.ArchiveAPI = (function () {
       }
     }
 
-    const synced = syncSeasonsAndProgressMap(seasons, pm);
+    // Pass stripped progress_map watched arrays if overflow was repaired so old [1..26] cannot union back in
+    const syncPm = hasOverflow
+      ? { seasons: {}, specials: pm.specials || [], episode_notes: normalizeEpisodeNotes(pm.episode_notes) }
+      : pm;
+    const synced = syncSeasonsAndProgressMap(seasons, syncPm);
     return {
       seasons: synced.seasons,
       progressMap: synced.progressMap,
@@ -414,11 +497,21 @@ window.ArchiveAPI = (function () {
     const { seasons, progressMap, episodesWatched } = isEpisodic
       ? syncSeasonsAndProgressMap(raw.seasons, raw.progress_map)
       : { seasons: [], progressMap: { seasons: {}, specials: [], episode_notes: {} }, episodesWatched: 0 };
+    const mainSeasonRows = seasons.filter((s) => s.season_number >= 1);
     const genres = toStringArray(raw.genres ?? raw.metadata?.genres);
     const creators = toStringArray(raw.creators ?? raw.metadata?.creators);
     const totalUnits = raw.total_units !== undefined
       ? parseIntOrNull(raw.total_units)
       : parseIntOrNull(String(raw.metadata?.total_units || "").match(/\d+/)?.[0]);
+    const totalSeasons = isEpisodic
+      ? (parseIntOrNull(raw.total_seasons) ?? (mainSeasonRows.length || null))
+      : null;
+    const computedEpTotal = isEpisodic
+      ? mainSeasonRows.reduce((sum, s) => sum + Math.max(Number(s.episode_count || 0), Array.isArray(s.episodes) ? s.episodes.length : 0), 0)
+      : 0;
+    const totalEpisodes = isEpisodic
+      ? (parseIntOrNull(raw.total_episodes) ?? (computedEpTotal || totalUnits || null))
+      : null;
     const unitLabel = raw.unit_label || window.ArchiveConfigHelpers.archetypeFor(cat.slug)?.unitLabel || null;
     const externalIds = (raw.external_ids && typeof raw.external_ids === "object")
       ? raw.external_ids
@@ -465,6 +558,8 @@ window.ArchiveAPI = (function () {
       score: parseScore(raw.score),
       progress: rawProgress,
       total_units: totalUnits,
+      total_seasons: totalSeasons,
+      total_episodes: totalEpisodes,
       unit_label: unitLabel,
       repeats: parseIntOrNull(raw.repeats) ?? 0,
       started_at: raw.started_at || null,
@@ -1563,8 +1658,12 @@ window.ArchiveAPI = (function () {
       itemId,
       {
         seasons: bf.seasons,
-        progress_map: bf.progressMap,
-        progress: Math.max(item.progress || 0, bf.episodesWatched),
+        progress_map: {
+          seasons: {},
+          specials: [],
+          episode_notes: normalizeEpisodeNotes(item.progress_map?.episode_notes),
+        },
+        progress: bf.episodesWatched,
         derived: { ...(item.derived || {}), episodes_watched: bf.episodesWatched },
       },
       { silent: true }
@@ -1576,44 +1675,80 @@ window.ArchiveAPI = (function () {
     const item = await fetchItemById(itemId);
     if (!item || (item.media_type !== "tv" && item.media_type !== "anime")) return item?.seasons || [];
 
-    const tmdbId = item.external_ids?.tmdb || (item.source === "tmdb" ? item.external_id : "");
+    let tmdbId = item.external_ids?.tmdb || (item.source === "tmdb" ? item.external_id : "");
     const simklId = item.external_ids?.simkl || (item.source === "simkl" ? item.external_id : "");
+    let preloadedSimklSeasons = null;
+    let discoveredExtIds = { ...(item.external_ids || {}) };
+
+    // If only Simkl ID is stored, ask /api/fetch-episodes to resolve TMDB ID & full seasons
+    if (!tmdbId && simklId) {
+      const simklRes = await fetchEpisodesFromSimkl(simklId, item.media_type);
+      if (simklRes?.tmdb_id) {
+        tmdbId = String(simklRes.tmdb_id);
+        discoveredExtIds.tmdb = tmdbId;
+      }
+      if (Array.isArray(simklRes?.seasons) && simklRes.seasons.length) {
+        preloadedSimklSeasons = simklRes.seasons;
+      }
+    }
 
     if (tmdbId) {
       const detailsRes = await fetchMetadataDetails("tmdb", "tv", tmdbId);
       const details = detailsRes?.result;
       if (details && Array.isArray(details.seasons) && details.seasons.length) {
         const existingByNum = new Map((item.seasons || []).map((s) => [s.season_number, s]));
-        const mergedSeasons = details.seasons
-          .filter((s) => s.season_number >= 0)
-          .map((s) => {
-            const prev = existingByNum.get(s.season_number);
-            return {
-              season_number: s.season_number,
-              name: s.name || (s.season_number === 0 ? "Specials" : `Season ${s.season_number}`),
-              episode_count: s.episode_count ?? 0,
-              air_date: s.air_date || null,
-              completed_at: prev?.completed_at || null,
-              watched_at_map: prev?.watched_at_map || {},
-              poster_url: s.poster_url || null,
-              watched_episodes: prev?.watched_episodes || [],
-              episodes: prev?.episodes || [],
-            };
-          });
+        const mergedSeasons = filterValidSeasons(
+          details.seasons
+            .filter((s) => s.season_number > 0 || (s.season_number === 0 && (s.episode_count || 0) > 0))
+            .map((s) => {
+              const prev = existingByNum.get(s.season_number);
+              const maxEp = Number(s.episode_count || 0);
+              const prevWatched = Array.isArray(prev?.watched_episodes) ? prev.watched_episodes : [];
+              return {
+                season_number: s.season_number,
+                name: s.name || (s.season_number === 0 ? "Specials" : `Season ${s.season_number}`),
+                episode_count: maxEp,
+                air_date: s.air_date || null,
+                completed_at: prev?.completed_at || null,
+                watched_at_map: prev?.watched_at_map || {},
+                poster_url: s.poster_url || null,
+                // Keep prev watched_episodes intact for backfillWatchedEpisodes to redistribute overflow accurately
+                watched_episodes: prevWatched,
+                episodes: Array.isArray(prev?.episodes) && prev.episodes.length ? prev.episodes : [],
+              };
+            })
+        );
 
-        const totalUnits = details.total_units || mergedSeasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + (s.episode_count || 0), 0);
-        const bf = backfillWatchedEpisodes({ ...item, seasons: mergedSeasons, total_units: totalUnits || item.total_units }, localTodayStr());
+        const mainSeasons = mergedSeasons.filter((s) => s.season_number > 0);
+        const totalSeasons = mainSeasons.length;
+        const totalEpisodes = details.total_units || mainSeasons.reduce((sum, s) => sum + (s.episode_count || 0), 0);
+        const bf = backfillWatchedEpisodes(
+          {
+            ...item,
+            seasons: mergedSeasons,
+            total_units: totalEpisodes || item.total_units,
+            total_seasons: totalSeasons || item.total_seasons,
+            total_episodes: totalEpisodes || item.total_episodes,
+          },
+          localTodayStr()
+        );
 
         await updateItem(
           itemId,
           {
             seasons: bf.seasons,
-            progress_map: bf.progressMap,
-            progress: Math.max(item.progress || 0, bf.episodesWatched),
+            progress_map: {
+              seasons: {},
+              specials: [],
+              episode_notes: normalizeEpisodeNotes(item.progress_map?.episode_notes),
+            },
+            progress: bf.episodesWatched,
             derived: { ...(item.derived || {}), episodes_watched: bf.episodesWatched },
-            total_units: totalUnits || item.total_units,
+            total_units: totalEpisodes || item.total_units,
+            total_seasons: totalSeasons || item.total_seasons,
+            total_episodes: totalEpisodes || item.total_episodes,
             unit_label: "ep",
-            external_ids: { ...(item.external_ids || {}), ...(details.external_ids || {}) },
+            external_ids: { ...discoveredExtIds, ...(details.external_ids || {}) },
             genres: item.genres.length ? item.genres : (details.genres || []),
             creators: item.creators.length ? item.creators : (details.creators || []),
             overview: item.overview || details.overview || "",
@@ -1624,12 +1759,10 @@ window.ArchiveAPI = (function () {
       }
     }
 
-    if (simklId) {
-      const simklRes = await fetchEpisodesFromSimkl(simklId, item.media_type);
-      const remoteSeasons = Array.isArray(simklRes?.seasons) ? simklRes.seasons : [];
-      if (remoteSeasons.length) {
-        const existingByNum = new Map((item.seasons || []).map((s) => [s.season_number, s]));
-        const mergedSeasons = remoteSeasons.map((s) => {
+    if (preloadedSimklSeasons && preloadedSimklSeasons.length) {
+      const existingByNum = new Map((item.seasons || []).map((s) => [s.season_number, s]));
+      const mergedSeasons = filterValidSeasons(
+        preloadedSimklSeasons.map((s) => {
           const prev = existingByNum.get(s.season_number);
           return {
             season_number: s.season_number,
@@ -1642,29 +1775,42 @@ window.ArchiveAPI = (function () {
             watched_episodes: prev?.watched_episodes || [],
             episodes: Array.isArray(s.episodes) && s.episodes.length ? s.episodes : (prev?.episodes || []),
           };
-        });
-        for (const prev of item.seasons || []) {
-          if (!mergedSeasons.some((m) => m.season_number === prev.season_number)) {
-            mergedSeasons.push(prev);
-          }
-        }
-        mergedSeasons.sort((a, b) => a.season_number - b.season_number);
-        const totalUnits = mergedSeasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + (s.episode_count || 0), 0);
-        const bf = backfillWatchedEpisodes({ ...item, seasons: mergedSeasons, total_units: totalUnits || item.total_units }, localTodayStr());
-        await updateItem(
-          itemId,
-          {
-            seasons: bf.seasons,
-            progress_map: bf.progressMap,
-            progress: Math.max(item.progress || 0, bf.episodesWatched),
-            derived: { ...(item.derived || {}), episodes_watched: bf.episodesWatched },
-            total_units: totalUnits || item.total_units,
-            unit_label: "ep",
+        })
+      );
+      mergedSeasons.sort((a, b) => a.season_number - b.season_number);
+      const mainSeasons = mergedSeasons.filter((s) => s.season_number > 0);
+      const totalSeasons = mainSeasons.length;
+      const totalEpisodes = mainSeasons.reduce((sum, s) => sum + (s.episode_count || 0), 0);
+      const bf = backfillWatchedEpisodes(
+        {
+          ...item,
+          seasons: mergedSeasons,
+          total_units: totalEpisodes || item.total_units,
+          total_seasons: totalSeasons || item.total_seasons,
+          total_episodes: totalEpisodes || item.total_episodes,
+        },
+        localTodayStr()
+      );
+      await updateItem(
+        itemId,
+        {
+          seasons: bf.seasons,
+          progress_map: {
+            seasons: {},
+            specials: [],
+            episode_notes: normalizeEpisodeNotes(item.progress_map?.episode_notes),
           },
-          { silent: true }
-        );
-        return bf.seasons;
-      }
+          progress: bf.episodesWatched,
+          derived: { ...(item.derived || {}), episodes_watched: bf.episodesWatched },
+          total_units: totalEpisodes || item.total_units,
+          total_seasons: totalSeasons || item.total_seasons,
+          total_episodes: totalEpisodes || item.total_episodes,
+          external_ids: discoveredExtIds,
+          unit_label: "ep",
+        },
+        { silent: true }
+      );
+      return bf.seasons;
     }
 
     return item.seasons || [];
@@ -1716,8 +1862,12 @@ window.ArchiveAPI = (function () {
           itemId,
           {
             seasons: bf.seasons,
-            progress_map: bf.progressMap,
-            progress: Math.max(item.progress || 0, bf.episodesWatched),
+            progress_map: {
+              seasons: {},
+              specials: [],
+              episode_notes: normalizeEpisodeNotes(item.progress_map?.episode_notes),
+            },
+            progress: bf.episodesWatched,
             derived: { ...(item.derived || {}), episodes_watched: bf.episodesWatched },
           },
           { silent: true }
