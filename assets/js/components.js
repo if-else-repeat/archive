@@ -1,13 +1,30 @@
 // ============================================================
-// ARCHIVE — shared chrome
+// ARCHIVE — shared chrome & modals
 // Every page includes empty #archive-header and #archive-modal-root,
 // then calls ArchiveUI.mount(page).
 // ============================================================
 
 window.ArchiveUI = (function () {
-  const { archetypeFor, categoryFor, groupColor } = window.ArchiveConfigHelpers;
+  const { categoryFor, groupColor, statusLabel, normalizeStatus } = window.ArchiveConfigHelpers;
 
   const FOLDER_LOGO_SVG = `<svg viewBox="0 0 24 24" fill="none"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" fill="#0e0e0e"/></svg>`;
+
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function syncLabelFor(state) {
+    switch (state) {
+      case "synced": return "Synced";
+      case "syncing": return "Syncing";
+      case "needs_reauth": return "Reconnect Drive";
+      default: return "Offline";
+    }
+  }
 
   // ---------------- header ----------------
   function headerHTML(page) {
@@ -17,12 +34,42 @@ window.ArchiveUI = (function () {
         <a href="/" aria-label="Archive home" class="logo-btn">${FOLDER_LOGO_SVG}</a>
         <div class="flex-grow"></div>
         <div class="flex items-center gap-2">
+          <button id="header-sync-badge" type="button" class="sync-badge state-offline" title="Google Drive sync status">
+            <span class="sync-dot"></span><span id="header-sync-text">Offline</span>
+          </button>
           <button id="open-search-btn" aria-label="Search" class="icon-btn"><span class="material-symbols-outlined">search</span></button>
           <a href="/library" aria-label="Library" class="icon-btn ${page === "library" ? "active" : ""}"><span class="material-symbols-outlined">local_library</span></a>
           <a href="/profile" aria-label="Profile" class="icon-btn ${page === "profile" ? "active" : ""}"><span class="material-symbols-outlined">person</span></a>
         </div>
       </div>
     </header>`;
+  }
+
+  let syncUnsub = null;
+  function wireSyncBadge() {
+    const btn = document.getElementById("header-sync-badge");
+    const txt = document.getElementById("header-sync-text");
+    if (!btn || !txt || !window.ArchiveAPI?.onSyncStateChange) return;
+
+    if (syncUnsub) syncUnsub();
+    syncUnsub = window.ArchiveAPI.onSyncStateChange((info) => {
+      btn.className = `sync-badge state-${info.state}`;
+      txt.textContent = syncLabelFor(info.state);
+      btn.title = info.message || syncLabelFor(info.state);
+    });
+
+    btn.addEventListener("click", async () => {
+      const current = window.ArchiveAPI.getSyncState();
+      if (current.state === "needs_reauth") {
+        txt.textContent = "Connecting";
+        const res = await window.ArchiveAPI.reconnectDrive();
+        if (!res.ok && !res.redirecting) {
+          btn.title = res.error || "Reconnect failed";
+        }
+      } else {
+        await window.ArchiveAPI.syncWithDrive();
+      }
+    });
   }
 
   function searchOverlayHTML() {
@@ -60,25 +107,24 @@ window.ArchiveUI = (function () {
         results.innerHTML = hits.length
           ? hits.map((h) => `
             <a href="/library/${h.category}/${h.slug || ""}" class="curved-card p-3 flex items-center justify-between">
-              <span class="font-body-md text-primary text-sm">${h.title}</span>
-              <span class="font-meta-mono text-[10px] text-surface-variant uppercase">${h.category.replace("-"," ")}</span>
+              <span class="font-body-md text-primary text-sm">${esc(h.title)}</span>
+              <span class="font-meta-mono text-[10px] text-surface-variant uppercase">${esc(statusLabel(h.status))} · ${esc(h.category.replace("-", " "))}</span>
             </a>`).join("")
           : `<div class="curved-card p-4 font-meta-mono text-[11px] text-surface-variant text-center">NO MATCHES</div>`;
       }, 250);
     });
   }
 
-  // ---------------- contextual add button ----------------
+  // ---------------- contextual add/edit buttons ----------------
   function addButtonHTML(presetCategory) {
-    return `<button class="add-fab-inline js-open-add" data-preset="${presetCategory || ""}" aria-label="Add"><span class="material-symbols-outlined">add</span></button>`;
+    return `<button class="brut-btn-sm primary js-open-add inline-flex items-center gap-1" data-preset="${presetCategory || ""}" aria-label="Add"><span class="material-symbols-outlined text-base">add</span> ADD</button>`;
   }
   function wireAddButtons() {
     document.querySelectorAll(".js-open-add").forEach((btn) => btn.addEventListener("click", () => openAddModal(btn.dataset.preset || null)));
   }
 
-  // ---------------- edit button (item pages) ----------------
   function editButtonHTML() {
-    return `<button class="add-fab-inline js-open-edit" aria-label="Edit"><span class="material-symbols-outlined text-lg">edit</span></button>`;
+    return `<button class="brut-btn-sm js-open-edit inline-flex items-center gap-1" aria-label="Edit"><span class="material-symbols-outlined text-base">edit</span> EDIT</button>`;
   }
   function wireEditButton(itemData, categorySlug) {
     document.querySelectorAll(".js-open-edit").forEach((btn) => btn.addEventListener("click", () => openEditModal(itemData, categorySlug)));
@@ -86,88 +132,208 @@ window.ArchiveUI = (function () {
 
   // ---------------- shared add/edit modal ----------------
   let state = {};
+  let cachedLists = [];
 
   function modalShellHTML() {
     return `
     <div id="add-modal" class="fixed inset-0 z-[100] hidden items-end md:items-center justify-center modal-backdrop">
-      <div class="curved-card w-full md:max-w-md p-5 max-h-[88vh] overflow-y-auto">
+      <div class="curved-card w-full md:max-w-lg p-5 max-h-[90vh] overflow-y-auto">
         <div class="flex justify-between items-center mb-4">
           <h3 id="add-modal-title" class="font-headline-md text-primary uppercase text-lg">Add to Archive</h3>
           <button id="add-modal-close" class="icon-btn"><span class="material-symbols-outlined">close</span></button>
         </div>
-        <div id="add-category-badge" class="mb-4"></div>
+        <div class="flex items-center justify-between gap-2 mb-4">
+          <div id="add-category-badge"></div>
+          <button id="toggle-custom-entry" type="button" class="brut-btn-sm hidden">Create Custom Entry</button>
+        </div>
         <div id="add-dynamic-fields"></div>
-        <button id="add-submit" class="mt-4 w-full bg-primary-container text-on-primary-container border-3 border-black rounded-2xl p-3 font-headline-md uppercase brutalist-shadow-black active:translate-y-0.5 active:translate-x-0.5 active:shadow-none">Keep it</button>
+        <div class="flex gap-2 mt-4">
+          <button id="add-submit" class="flex-grow bg-primary-container text-on-primary-container border-3 border-black rounded-2xl p-3 font-headline-md uppercase brutalist-shadow-black active:translate-y-0.5 active:translate-x-0.5 active:shadow-none">Keep it</button>
+          <button id="add-delete-btn" type="button" class="brut-btn-sm danger hidden px-3">Delete</button>
+        </div>
         <p id="add-status-msg" class="font-meta-mono text-[10px] text-brut-cyan mt-2 hidden"></p>
+      </div>
+    </div>`;
+  }
+
+  function listCheckboxesHTML() {
+    if (!cachedLists.length) return "";
+    const selected = new Set(state.list_ids || []);
+    return `
+    <div class="mb-4">
+      <label class="field-label">Lists</label>
+      <div class="flex flex-wrap gap-2">
+        ${cachedLists.map((l) => `
+          <button type="button" class="list-chip js-list-toggle ${selected.has(l.id) ? "active" : ""}" data-list-id="${esc(l.id)}">
+            ${esc(l.name)}
+          </button>`).join("")}
+      </div>
+    </div>`;
+  }
+
+  function statusButtonsHTML(arch) {
+    const statuses = arch?.statuses?.length ? arch.statuses : window.ARCHIVE_STATUSES;
+    if (statuses.length <= 1) {
+      state.status = statuses[0].value;
+      return "";
+    }
+    return `
+    <div class="mb-4">
+      <label class="field-label">Status</label>
+      <div class="grid grid-cols-3 gap-2">
+        ${statuses.map((s) => `<button type="button" class="status-pill js-status ${normalizeStatus(state.status) === s.value ? "active" : ""}" data-status="${s.value}">${esc(s.label)}</button>`).join("")}
       </div>
     </div>`;
   }
 
   function dynamicFieldsHTML() {
     const arch = window.ARCHIVE_ARCHETYPES[state.archetypeKey];
-    const dateField = arch.dateField(state.status);
+    const isEditing = Boolean(state.editingId);
+    const isCustom = Boolean(state.isCustomMode);
+    const toggleBtn = document.getElementById("toggle-custom-entry");
+    if (toggleBtn) {
+      if (isEditing || !arch?.fetchable) {
+        toggleBtn.classList.add("hidden");
+      } else {
+        toggleBtn.classList.remove("hidden");
+        toggleBtn.textContent = isCustom ? "Search API Instead" : "Create Custom Entry";
+      }
+    }
+
     let html = "";
 
-    if (arch.fetchable) {
+    // Category selector in Custom Manual Entry mode
+    if (!isEditing && isCustom) {
       html += `
-      <div class="mb-2 relative">
+      <div class="mb-4">
+        <label class="field-label">Media Type / Room</label>
+        <select id="add-category-select" class="field-input text-sm">
+          ${window.ARCHIVE_CATEGORIES.map((c) => `<option value="${c.slug}" ${c.slug === state.category ? "selected" : ""}>${esc(c.label)}</option>`).join("")}
+        </select>
+      </div>`;
+    }
+
+    // Title / API search input
+    if (!isEditing && !isCustom && arch.fetchable) {
+      html += `
+      <div class="mb-3 relative">
         <label class="field-label">${arch.fetchByUrl ? "Link" : "Title"}</label>
-        <input id="add-title" class="field-input" placeholder="${arch.fetchByUrl ? "Paste the URL..." : "Start typing..."}" value="${state.title || ""}" autocomplete="off"/>
+        <input id="add-title" class="field-input" placeholder="${arch.fetchByUrl ? "Paste the URL..." : "Start typing to search..."}" value="${esc(state.title || "")}" autocomplete="off"/>
         <div id="add-suggestion" class="mt-2"></div>
       </div>`;
     } else {
       html += `
-      <div class="mb-4">
-        <label class="field-label">${state.archetypeKey === "text" ? "Text" : "Title"}</label>
-        ${state.archetypeKey === "text"
-          ? `<textarea id="add-title" rows="3" class="field-input" placeholder="Write it down...">${state.title || ""}</textarea>`
-          : `<input id="add-title" class="field-input" placeholder="Name..." value="${state.title || ""}"/>`}
+      <div class="mb-3">
+        <label class="field-label">${state.archetypeKey === "text" && !isCustom ? "Text" : "Title"}</label>
+        ${state.archetypeKey === "text" && !isCustom
+          ? `<textarea id="add-title" rows="3" class="field-input" placeholder="Write it down...">${esc(state.title || "")}</textarea>`
+          : `<input id="add-title" class="field-input" placeholder="Title..." value="${esc(state.title || "")}"/>`}
       </div>`;
     }
 
-    if (arch.statuses.length > 1) {
+    html += statusButtonsHTML(arch);
+
+    // Full Yamtrack fields when editing OR in Custom Manual Entry mode
+    if (isEditing || isCustom) {
       html += `
-      <div class="mb-4">
-        <label class="field-label">Status</label>
-        <div class="grid grid-cols-2 gap-2">
-          ${arch.statuses.map((s) => `<button type="button" class="status-pill js-status ${state.status === s.value ? "active" : ""}" data-status="${s.value}">${s.label}</button>`).join("")}
+      <div class="grid grid-cols-2 gap-3 mb-3">
+        <div>
+          <label class="field-label">Year</label>
+          <input id="edit-year" class="field-input text-sm" placeholder="2026" value="${esc(state.year || "")}"/>
         </div>
+        <div>
+          <label class="field-label">Release Date</label>
+          <input id="edit-release-date" class="field-input text-sm" placeholder="YYYY-MM-DD" value="${esc(state.release_date || "")}"/>
+        </div>
+      </div>
+      <div class="grid grid-cols-3 gap-3 mb-3">
+        <div>
+          <label class="field-label">Score (0–10)</label>
+          <input id="edit-score" type="number" min="0" max="10" step="0.5" class="field-input text-sm" placeholder="—" value="${state.score ?? ""}"/>
+        </div>
+        <div>
+          <label class="field-label">Progress</label>
+          <input id="edit-progress" type="number" min="0" class="field-input text-sm" value="${state.progress ?? 0}"/>
+        </div>
+        <div>
+          <label class="field-label">Total Units</label>
+          <input id="edit-total-units" type="number" min="0" class="field-input text-sm" placeholder="—" value="${state.total_units ?? ""}"/>
+        </div>
+      </div>
+      <div class="grid grid-cols-3 gap-3 mb-3">
+        <div>
+          <label class="field-label">Repeats</label>
+          <input id="edit-repeats" type="number" min="0" class="field-input text-sm" value="${state.repeats ?? 0}"/>
+        </div>
+        <div>
+          <label class="field-label">Started</label>
+          <input id="edit-started-at" type="date" class="field-input text-sm" value="${esc(state.started_at || "")}"/>
+        </div>
+        <div>
+          <label class="field-label">Completed</label>
+          <input id="edit-completed-at" type="date" class="field-input text-sm" value="${esc(state.completed_at || "")}"/>
+        </div>
+      </div>
+      <div class="mb-3">
+        <label class="field-label">Overview</label>
+        <textarea id="edit-overview" rows="2" class="field-input text-sm" placeholder="Synopsis or summary...">${esc(state.overview || "")}</textarea>
+      </div>
+      <div class="grid grid-cols-2 gap-3 mb-3">
+        <div>
+          <label class="field-label">Genres (comma-sep)</label>
+          <input id="edit-genres" class="field-input text-sm" placeholder="Sci-Fi, Drama" value="${esc((state.genres || []).join(", "))}"/>
+        </div>
+        <div>
+          <label class="field-label">Creators (comma-sep)</label>
+          <input id="edit-creators" class="field-input text-sm" placeholder="Director / Author / Studio" value="${esc((state.creators || []).join(", "))}"/>
+        </div>
+      </div>
+      <div class="mb-3">
+        <label class="field-label">Notes</label>
+        <textarea id="edit-notes" rows="2" class="field-input text-sm" placeholder="Personal notes...">${esc(state.notes || "")}</textarea>
+      </div>
+      <div class="mb-4">
+        <label class="field-label">${isEditing ? "Change Poster (JPG / PNG / WebP)" : "Poster Upload (optional)"}</label>
+        <label for="modal-poster-file" class="upload-btn">
+          <span class="material-symbols-outlined text-base">upload</span>
+          <span id="modal-poster-label">${state.pendingPosterFile ? esc(state.pendingPosterFile.name) : "Select image (auto-WebP)"}</span>
+        </label>
+        <input id="modal-poster-file" type="file" accept="image/jpeg,image/png,image/webp" class="hidden"/>
       </div>`;
+      html += listCheckboxesHTML();
     } else {
-      state.status = arch.statuses[0].value;
-    }
-
-    if (dateField) {
-      html += `<div class="mb-4"><label class="field-label">${dateField.label}</label><div id="add-date-picker" class="relative"></div></div>`;
-    }
-
-    if (arch.log && arch.log.enabled) {
-      html += `<div class="mb-4"><label class="field-label">${arch.log.label}${state.editingId ? " — add a new entry" : ""}</label><textarea id="add-note" rows="3" class="field-input" placeholder="Whatever's on your mind...">${state.note || ""}</textarea></div>`;
-      if (arch.log.perEpisode) html += `<div class="mb-4"><label class="field-label">Episode #</label><input id="add-episode" type="number" min="1" class="field-input" value="${state.episode_no || ""}"/></div>`;
-      if (arch.log.perPage) html += `<div class="mb-4"><label class="field-label">Page #</label><input id="add-page" type="number" min="1" class="field-input" value="${state.page_no || ""}"/></div>`;
+      const dateField = arch.dateField(state.status);
+      if (dateField) {
+        html += `<div class="mb-4"><label class="field-label">${dateField.label}</label><div id="add-date-picker" class="relative"></div></div>`;
+      }
+      html += listCheckboxesHTML();
+      if (arch.log && arch.log.enabled) {
+        html += `<div class="mb-4"><label class="field-label">Notes</label><textarea id="add-note" rows="2" class="field-input" placeholder="Whatever's on your mind...">${esc(state.notes || "")}</textarea></div>`;
+      }
     }
 
     document.getElementById("add-dynamic-fields").innerHTML = html;
-    if (dateField) window.ArchiveDatePicker.attach("add-date-picker", state.date, (val) => (state.date = val));
+    if (!isEditing && !isCustom) {
+      const dateField = arch.dateField(state.status);
+      if (dateField) window.ArchiveDatePicker.attach("add-date-picker", state.date, (val) => (state.date = val));
+    }
     wireDynamicFieldEvents();
   }
 
-  // Candidates show ONLY title + year while typing (per design) — no poster,
-  // no description yet. Posters are never auto-applied, only manual upload.
   function candidateListHTML(meta, currentCat) {
     const mismatch = meta.detected_category && meta.detected_category !== currentCat.slug;
     if (mismatch) {
       const mismatchCat = window.ArchiveConfigHelpers.categoryFor(meta.detected_category);
       return `<div class="candidate-warning">
         <span class="material-symbols-outlined text-lg" style="color:#FFC93D;">warning</span>
-        <span>"${meta.title}" looks like ${mismatchCat ? "a " + mismatchCat.label.replace(/s$/, "") : "something else"}, not ${currentCat.label.replace(/s$/, "")}. Saving as typed — no metadata applied.</span>
+        <span>"${esc(meta.title)}" looks like ${mismatchCat ? "a " + esc(mismatchCat.label.replace(/s$/, "")) : "something else"}, not ${esc(currentCat.label.replace(/s$/, ""))}.</span>
       </div>`;
     }
     const candidates = meta.candidates && meta.candidates.length ? meta.candidates : [meta];
-    return `<div class="candidate-list">${candidates.slice(0, 6).map((c, i) => `
+    return `<div class="candidate-list">${candidates.slice(0, 8).map((c, i) => `
       <div class="candidate-row js-candidate" data-index="${i}">
-        <span>${c.title}</span>
-        <span class="yr">${c.year || ""}</span>
+        <span>${esc(c.title)}</span>
+        <span class="yr">${esc(c.year || "")}</span>
       </div>`).join("")}</div>`;
   }
 
@@ -175,75 +341,187 @@ window.ArchiveUI = (function () {
     const arch = window.ARCHIVE_ARCHETYPES[state.archetypeKey];
     const cat = categoryFor(state.category);
     const titleEl = document.getElementById("add-title");
+
+    document.getElementById("add-category-select")?.addEventListener("change", (e) => {
+      const nextCat = categoryFor(e.target.value);
+      if (nextCat) {
+        state.category = nextCat.slug;
+        state.archetypeKey = nextCat.archetype;
+        state.media_type = nextCat.mediaType || nextCat.slug;
+        document.getElementById("add-category-badge").innerHTML = categoryBadgeHTML(nextCat);
+        dynamicFieldsHTML();
+      }
+    });
+
     if (titleEl) {
       let t;
       titleEl.addEventListener("input", (e) => {
         state.title = e.target.value;
+        if (state.editingId || state.isCustomMode || !arch.fetchable) return;
         clearTimeout(t);
         const box = document.getElementById("add-suggestion");
-        if (!arch.fetchable || e.target.value.trim().length < 2) { if (box) box.innerHTML = ""; return; }
+        if (e.target.value.trim().length < 2) { if (box) box.innerHTML = ""; return; }
         t = setTimeout(async () => {
           if (box) box.innerHTML = `<p class="font-meta-mono text-[10px] text-surface-variant">SEARCHING...</p>`;
           const meta = await window.ArchiveAPI.fetchMetadata(state.category, e.target.value, arch.fetchByUrl ? e.target.value : "");
           if (!box) return;
-          if (!meta.found) { box.innerHTML = `<p class="font-meta-mono text-[10px] text-surface-variant">NO MATCH — WILL SAVE AS TYPED</p>`; return; }
+          if (!meta.found) {
+            const p = document.createElement("p");
+            p.className = "font-meta-mono text-[10px] text-surface-variant";
+            p.textContent = meta.warning || "NO MATCH — TRY CUSTOM ENTRY";
+            box.innerHTML = "";
+            box.appendChild(p);
+            return;
+          }
           const candidates = meta.candidates && meta.candidates.length ? meta.candidates : [meta];
           box.innerHTML = candidateListHTML(meta, cat);
           box.querySelectorAll(".js-candidate").forEach((row) => row.addEventListener("click", () => {
             const picked = candidates[Number(row.dataset.index)];
-            state.title = picked.title || state.title;
-            state.year = picked.year || "";
-            state.description = picked.description || "";
-            state.extra = picked.extra || null;
-            // deliberately NOT touching state.poster_url — poster is manual-upload only
+            const norm = picked._normalized || {};
+            state.title = norm.title || picked.title || state.title;
+            state.original_title = norm.original_title || null;
+            state.source = norm.source || meta.source || "manual";
+            state.external_id = norm.external_id || "";
+            state.media_type = norm.media_type || cat.mediaType || cat.slug;
+            state.year = norm.year ? String(norm.year) : (picked.year || "");
+            state.release_date = norm.release_date || null;
+            state.overview = norm.overview || picked.description || "";
+            state.genres = norm.genres || [];
+            state.creators = norm.creators || [];
+            state.poster_url = norm.poster_url || picked.poster_url || "";
+            state.total_units = norm.total_units ?? null;
+            state.unit_label = norm.unit_label || arch.unitLabel || null;
+            state.external_ids = norm.external_ids || {};
+            state.is_manual = false;
+
             box.innerHTML = "";
             titleEl.value = state.title;
             const confirmEl = document.createElement("p");
             confirmEl.className = "font-meta-mono text-[10px] text-brut-cyan mt-2";
-            confirmEl.textContent = `USING "${state.title}"${state.year ? " · " + state.year : ""}`;
+            confirmEl.textContent = `USING "${state.title}"${state.year ? " · " + state.year : ""}${state.source ? " [" + state.source.toUpperCase() + "]" : ""}`;
             box.appendChild(confirmEl);
           }));
         }, 350);
       });
     }
-    document.getElementById("add-note")?.addEventListener("input", (e) => (state.note = e.target.value));
-    document.getElementById("add-episode")?.addEventListener("input", (e) => (state.episode_no = e.target.value));
-    document.getElementById("add-page")?.addEventListener("input", (e) => (state.page_no = e.target.value));
-    document.querySelectorAll(".js-status").forEach((btn) => btn.addEventListener("click", () => { state.status = btn.dataset.status; dynamicFieldsHTML(); }));
+
+    document.getElementById("add-note")?.addEventListener("input", (e) => (state.notes = e.target.value));
+    document.getElementById("edit-year")?.addEventListener("input", (e) => (state.year = e.target.value));
+    document.getElementById("edit-release-date")?.addEventListener("input", (e) => (state.release_date = e.target.value));
+    document.getElementById("edit-score")?.addEventListener("input", (e) => (state.score = e.target.value));
+    document.getElementById("edit-progress")?.addEventListener("input", (e) => (state.progress = e.target.value));
+    document.getElementById("edit-total-units")?.addEventListener("input", (e) => (state.total_units = e.target.value));
+    document.getElementById("edit-repeats")?.addEventListener("input", (e) => (state.repeats = e.target.value));
+    document.getElementById("edit-started-at")?.addEventListener("change", (e) => (state.started_at = e.target.value));
+    document.getElementById("edit-completed-at")?.addEventListener("change", (e) => (state.completed_at = e.target.value));
+    document.getElementById("edit-overview")?.addEventListener("input", (e) => (state.overview = e.target.value));
+    document.getElementById("edit-notes")?.addEventListener("input", (e) => (state.notes = e.target.value));
+    document.getElementById("edit-genres")?.addEventListener("input", (e) => {
+      state.genres = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
+    });
+    document.getElementById("edit-creators")?.addEventListener("input", (e) => {
+      state.creators = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
+    });
+
+    document.getElementById("modal-poster-file")?.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      state.pendingPosterFile = file;
+      const lbl = document.getElementById("modal-poster-label");
+      if (lbl) lbl.textContent = file.name;
+    });
+
+    document.querySelectorAll(".js-status").forEach((btn) => btn.addEventListener("click", () => {
+      state.status = btn.dataset.status;
+      dynamicFieldsHTML();
+    }));
+
+    document.querySelectorAll(".js-list-toggle").forEach((btn) => btn.addEventListener("click", () => {
+      const lid = btn.dataset.listId;
+      const set = new Set(state.list_ids || []);
+      if (set.has(lid)) set.delete(lid);
+      else set.add(lid);
+      state.list_ids = [...set];
+      btn.classList.toggle("active");
+    }));
   }
 
   function categoryBadgeHTML(cat) {
     const color = groupColor(cat.group);
     return `<div class="inline-flex items-center gap-2 px-3 py-2 rounded-full" style="background:${color}22;border:2px solid ${color};">
       <span class="material-symbols-outlined text-lg" style="color:${color}">${cat.icon}</span>
-      <span class="font-meta-mono text-[11px] uppercase tracking-wide" style="color:${color}">${cat.label}</span>
+      <span class="font-meta-mono text-[11px] uppercase tracking-wide" style="color:${color}">${esc(cat.label)}</span>
     </div>`;
   }
 
-  function openAddModal(presetCategorySlug) {
+  async function openAddModal(presetCategorySlug) {
+    cachedLists = await window.ArchiveAPI.fetchLists();
     const modal = document.getElementById("add-modal");
     const cat = categoryFor(presetCategorySlug) || window.ARCHIVE_CATEGORIES[0];
     document.getElementById("add-modal-title").textContent = "Add to Archive";
     document.getElementById("add-submit").textContent = "Keep it";
+    document.getElementById("add-delete-btn").classList.add("hidden");
     document.getElementById("add-category-badge").innerHTML = categoryBadgeHTML(cat);
-    state = { category: cat.slug, archetypeKey: cat.archetype, status: null, title: "", date: "", note: "", editingId: null };
+    state = {
+      category: cat.slug,
+      archetypeKey: cat.archetype,
+      media_type: cat.mediaType || cat.slug,
+      status: "future",
+      title: "",
+      date: "",
+      notes: "",
+      list_ids: [],
+      is_manual: false,
+      isCustomMode: false,
+      pendingPosterFile: null,
+      editingId: null,
+    };
     dynamicFieldsHTML();
     modal.classList.remove("hidden"); modal.classList.add("flex");
   }
 
-  function openEditModal(itemData, categorySlug) {
+  async function openEditModal(itemData, categorySlug) {
+    cachedLists = await window.ArchiveAPI.fetchLists();
     const modal = document.getElementById("add-modal");
-    const cat = categoryFor(categorySlug);
-    const arch = window.ARCHIVE_ARCHETYPES[cat.archetype];
-    const dateField = arch.dateField(itemData.status);
-    document.getElementById("add-modal-title").textContent = "Edit";
+    const cat = categoryFor(categorySlug || itemData.category) || window.ARCHIVE_CATEGORIES[0];
+    document.getElementById("add-modal-title").textContent = "Edit Metadata & Tracking";
     document.getElementById("add-submit").textContent = "Save changes";
+    const delBtn = document.getElementById("add-delete-btn");
+    delBtn.classList.remove("hidden");
+    delBtn.dataset.armed = "";
+    delBtn.textContent = "Delete";
     document.getElementById("add-category-badge").innerHTML = categoryBadgeHTML(cat);
+
     state = {
-      category: cat.slug, archetypeKey: cat.archetype, status: itemData.status,
-      title: itemData.title, year: itemData.year || "", poster_url: itemData.poster_url || "",
-      description: itemData.metadata?.description || "", extra: itemData.metadata || null,
-      date: dateField ? itemData[dateField.key] || "" : "", note: "", editingId: itemData.id,
+      category: cat.slug,
+      archetypeKey: cat.archetype,
+      media_type: itemData.media_type || cat.mediaType || cat.slug,
+      status: normalizeStatus(itemData.status),
+      title: itemData.title || "",
+      original_title: itemData.original_title || null,
+      source: itemData.source || "manual",
+      external_id: itemData.external_id || "",
+      year: itemData.year || "",
+      release_date: itemData.release_date || "",
+      overview: itemData.overview ?? itemData.metadata?.description ?? "",
+      genres: [...(itemData.genres || [])],
+      creators: [...(itemData.creators || [])],
+      poster_url: itemData.poster_url || "",
+      poster_drive_id: itemData.poster_drive_id || null,
+      poster_custom: Boolean(itemData.poster_custom),
+      score: itemData.score ?? "",
+      progress: itemData.progress ?? 0,
+      total_units: itemData.total_units ?? "",
+      unit_label: itemData.unit_label || null,
+      repeats: itemData.repeats ?? 0,
+      started_at: itemData.started_at || "",
+      completed_at: itemData.completed_at || "",
+      notes: itemData.notes || "",
+      external_ids: { ...(itemData.external_ids || {}) },
+      list_ids: [...(itemData.list_ids || [])],
+      pendingPosterFile: null,
+      editingId: itemData.id,
+      isCustomMode: false,
     };
     dynamicFieldsHTML();
     modal.classList.remove("hidden"); modal.classList.add("flex");
@@ -258,17 +536,67 @@ window.ArchiveUI = (function () {
     const modal = document.getElementById("add-modal");
     document.getElementById("add-modal-close").addEventListener("click", closeAddModal);
     modal.addEventListener("click", (e) => { if (e.target === modal) closeAddModal(); });
+
+    document.getElementById("toggle-custom-entry").addEventListener("click", () => {
+      state.isCustomMode = !state.isCustomMode;
+      state.is_manual = state.isCustomMode;
+      if (state.isCustomMode) {
+        state.source = "manual";
+        state.external_id = "";
+      }
+      dynamicFieldsHTML();
+    });
+
+    document.getElementById("add-delete-btn").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      if (!state.editingId) return;
+      if (!btn.dataset.armed) {
+        btn.dataset.armed = "1";
+        btn.textContent = "Confirm?";
+        return;
+      }
+      await window.ArchiveAPI.deleteItem(state.editingId);
+      closeAddModal();
+      window.location.href = `/library/${state.category}`;
+    });
+
     document.getElementById("add-submit").addEventListener("click", async () => {
       const arch = window.ARCHIVE_ARCHETYPES[state.archetypeKey];
       if (!state.title || !state.title.trim()) return;
       const msg = document.getElementById("add-status-msg");
       msg.classList.remove("hidden"); msg.textContent = "SAVING...";
-      const item = { category: state.category, title: state.title, status: state.status || arch.statuses[0].value };
-      if (state.poster_url) item.poster_url = state.poster_url;
-      if (state.year) item.year = state.year;
-      if (state.description || state.extra) item.metadata = { description: state.description || "", ...(state.extra || {}) };
-      const dateField = arch.dateField(item.status);
-      if (dateField && state.date) item[dateField.key] = state.date;
+
+      const item = {
+        category: state.category,
+        media_type: state.media_type || categoryFor(state.category)?.mediaType || state.category,
+        source: state.isCustomMode ? "manual" : (state.source || "manual"),
+        external_id: state.isCustomMode ? "" : (state.external_id || ""),
+        is_manual: Boolean(state.isCustomMode || state.is_manual || state.source === "manual"),
+        title: state.title.trim(),
+        original_title: state.original_title || null,
+        status: normalizeStatus(state.status || arch.statuses[0].value),
+        year: state.year || "",
+        release_date: state.release_date || null,
+        overview: state.overview || "",
+        genres: state.genres || [],
+        creators: state.creators || [],
+        poster_url: state.poster_url || "",
+        score: state.score === "" || state.score === undefined ? null : Number(state.score),
+        progress: state.progress === "" || state.progress === undefined ? 0 : Number(state.progress),
+        total_units: state.total_units === "" || state.total_units === undefined ? null : Number(state.total_units),
+        unit_label: state.unit_label || arch.unitLabel || null,
+        repeats: state.repeats === "" || state.repeats === undefined ? 0 : Number(state.repeats),
+        started_at: state.started_at || null,
+        completed_at: state.completed_at || null,
+        notes: state.notes || "",
+        list_ids: state.list_ids || [],
+        external_ids: state.external_ids || {},
+      };
+
+      if (!state.editingId && !state.isCustomMode && state.date) {
+        const df = arch.dateField(item.status);
+        if (df) item[df.key] = state.date;
+      }
 
       let result;
       let itemId = state.editingId;
@@ -279,13 +607,17 @@ window.ArchiveUI = (function () {
         itemId = result.data?.[0]?.id;
       }
 
+      if (result.ok && state.pendingPosterFile && itemId) {
+        msg.textContent = "OPTIMIZING & UPLOADING POSTER...";
+        await window.ArchiveAPI.uploadCustomPoster(itemId, state.pendingPosterFile);
+      }
+
       if (result.ok) {
-        if (state.note && itemId) await window.ArchiveAPI.addLog(itemId, state.note, { episode_no: state.episode_no || null, page_no: state.page_no || null });
         msg.textContent = state.editingId ? "SAVED." : "KEPT.";
         setTimeout(() => {
           closeAddModal(); msg.classList.add("hidden");
           if (window.onArchiveItemAdded) window.onArchiveItemAdded();
-        }, 400);
+        }, 300);
       } else {
         msg.textContent = "SOMETHING WENT WRONG.";
       }
@@ -294,9 +626,9 @@ window.ArchiveUI = (function () {
 
   // ---------------- poster-only hover-edit (item detail pages) ----------------
   function posterEditButtonHTML() {
-    return `<label for="poster-quick-upload" class="poster-edit-btn" title="Replace poster">
+    return `<label for="poster-quick-upload" class="poster-edit-btn" title="Change poster">
       <span class="material-symbols-outlined">edit</span>
-    </label><input id="poster-quick-upload" type="file" accept="image/*" class="hidden"/>`;
+    </label><input id="poster-quick-upload" type="file" accept="image/jpeg,image/png,image/webp" class="hidden"/>`;
   }
   function wirePosterEdit(itemId, onDone) {
     const input = document.getElementById("poster-quick-upload");
@@ -306,13 +638,12 @@ window.ArchiveUI = (function () {
       const file = e.target.files[0];
       if (!file) return;
       if (btn) btn.querySelector(".material-symbols-outlined").textContent = "hourglass_top";
-      const result = await window.ArchiveAPI.uploadPoster(file);
+      const result = await window.ArchiveAPI.uploadCustomPoster(itemId, file);
       if (result.ok) {
-        await window.ArchiveAPI.updateItem(itemId, { poster_url: result.url });
         if (onDone) onDone();
       } else if (btn) {
         btn.querySelector(".material-symbols-outlined").textContent = "error";
-        btn.title = "Upload failed — check the Storage bucket & policies in SETUP.md";
+        btn.title = result.error || "Poster upload failed";
         setTimeout(() => { btn.querySelector(".material-symbols-outlined").textContent = "edit"; }, 2500);
       }
     });
@@ -320,7 +651,7 @@ window.ArchiveUI = (function () {
 
   // ---------------- inline log-add (item detail pages) ----------------
   function addLogButtonHTML() {
-    return `<button id="js-open-log" class="add-fab-inline" aria-label="Add log entry"><span class="material-symbols-outlined text-lg">add</span></button>`;
+    return `<button id="js-open-log" class="brut-btn-sm primary inline-flex items-center gap-1" aria-label="Add log entry"><span class="material-symbols-outlined text-base">add</span> LOG</button>`;
   }
   function wireAddLogButton(itemId, logConfig) {
     const btn = document.getElementById("js-open-log");
@@ -338,7 +669,7 @@ window.ArchiveUI = (function () {
         <div id="${formId}" class="curved-card p-4 mb-4">
           ${extra}
           <textarea id="log-note" rows="3" class="field-input mb-2" placeholder="Write it down..."></textarea>
-          <button id="log-submit" class="bg-primary-container text-on-primary-container border-3 border-black rounded-xl px-4 py-2 font-headline-md uppercase text-sm brutalist-shadow-black active:translate-y-0.5 active:translate-x-0.5 active:shadow-none">Save</button>
+          <button id="log-submit" class="brut-btn-sm primary">Save</button>
         </div>`);
       document.getElementById("log-submit").addEventListener("click", async () => {
         const note = document.getElementById("log-note").value.trim();
@@ -355,6 +686,7 @@ window.ArchiveUI = (function () {
   function mount(page) {
     document.getElementById("archive-header").innerHTML = headerHTML(page);
     document.getElementById("archive-modal-root").innerHTML = modalShellHTML() + searchOverlayHTML();
+    wireSyncBadge();
     wireSearchOverlay();
     wireModal();
     wireAddButtons();
@@ -365,5 +697,6 @@ window.ArchiveUI = (function () {
     editButtonHTML, wireEditButton, openEditModal,
     posterEditButtonHTML, wirePosterEdit,
     addLogButtonHTML, wireAddLogButton,
+    esc,
   };
 })();

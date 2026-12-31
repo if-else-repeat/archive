@@ -5,13 +5,66 @@
 // ============================================================
 
 window.ARCHIVE_CONFIG = {
-  SUPABASE_URL: "https://hfccsbdrvpsovefmlmlm.supabase.co",
-  SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhmY2NzYmRydnBzb3ZlZm1sbWxtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQzMTkzNDIsImV4cCI6MjA5OTg5NTM0Mn0.zZ9nXSsLtonTmBb1ie-9Fxg866IRz94-toHNoL3MGUI",
-  STORAGE_BUCKET: "posters",              // create this public bucket in Supabase Storage for uploaded posters
+  FIREBASE_CONFIG: {
+    apiKey: "AIzaSyBtpVXQNWb64lvG3qJfEiYFFlFr9Sk5YBc",
+    authDomain: "prm-archive.firebaseapp.com",
+    projectId: "prm-archive",
+    storageBucket: "prm-archive.firebasestorage.app",
+    messagingSenderId: "952469573120",
+    appId: "1:952469573120:web:4169e90c2c263ae78192e5",
+  },
+  // Single-user lock: only this Google account can sign in.
+  ALLOWED_OWNER_EMAIL: "prm4672@gmail.com",
+  // Google OAuth scope requested on sign-in for Google Drive Archive_Data/ sync
+  GOOGLE_DRIVE_SCOPE: "https://www.googleapis.com/auth/drive.file",
   FETCH_METADATA_ENDPOINT: "/api/fetch-metadata",
+  PROXY_IMAGE_ENDPOINT: "/api/proxy-image",
   CURATE_FEED_ENDPOINT: "/api/curate-feed",
   GEMINI_MODEL: "gemini-3.5-flash",
   USE_MOCK_DATA: false,
+};
+
+// ============================================================
+// Archive Status Namology (Future / Present / Past)
+// Rename labels here anytime without changing stored status keys.
+// ============================================================
+window.ARCHIVE_STATUSES = [
+  { value: "future",  label: "Future",  short: "Future"  }, // Planning
+  { value: "present", label: "Present", short: "Present" }, // In Progress
+  { value: "past",    label: "Past",    short: "Past"    }, // Completed
+  { value: "paused",  label: "Paused",  short: "Paused"  },
+  { value: "dropped", label: "Dropped", short: "Dropped" },
+];
+
+// Graceful mapping from legacy status keys to Future / Present / Past
+window.ARCHIVE_LEGACY_STATUS_MAP = {
+  plan_to_watch: "future",
+  want_to_read: "future",
+  want_to_play: "future",
+  want_to_listen: "future",
+  to_read: "future",
+  saved: "future",
+  idea: "future",
+  watching: "present",
+  reading: "present",
+  playing: "present",
+  listening: "present",
+  building: "present",
+  seen: "past",
+  completed: "past",
+  read: "past",
+  listened: "past",
+  watched: "past",
+  shipped: "past",
+  kept: "past",
+  on_hold: "paused",
+  shelved: "paused",
+  dnf: "dropped",
+  dropped: "dropped",
+  future: "future",
+  present: "present",
+  past: "past",
+  paused: "paused",
 };
 
 // ============================================================
@@ -37,99 +90,113 @@ window.ARCHIVE_GROUPS = {
 window.ARCHIVE_ARCHETYPES = {
   watch_once: {
     statuses: [
-      { value: "plan_to_watch", label: "Plan to Watch" },
-      { value: "seen", label: "Seen" },
+      { value: "future",  label: "Future" },
+      { value: "present", label: "Present" },
+      { value: "past",    label: "Past" },
+      { value: "paused",  label: "Paused" },
+      { value: "dropped", label: "Dropped" },
     ],
-    dateField: (status) => (status === "plan_to_watch" ? { key: "scheduled_for", label: "Planned Date" } : { key: "finished_at", label: "Watched On" }),
+    dateField: (status) => (status === "future" ? { key: "started_at", label: "Started" } : { key: "completed_at", label: "Completed" }),
     fetchable: true, gridStyle: "poster",
+    unitLabel: "min",
     log: { enabled: true, label: "Thoughts" },
   },
   watch_series: {
     statuses: [
-      { value: "plan_to_watch", label: "Plan to Watch" },
-      { value: "watching", label: "Watching" },
-      { value: "completed", label: "Completed" },
-      { value: "on_hold", label: "On Hold" },
-    ],
-    dateField: () => ({ key: "started_at", label: "Started" }),
-    fetchable: true, gridStyle: "poster",
-    log: { enabled: true, label: "Episode Thoughts", perEpisode: true },
-  },
-  read: {
-    statuses: [
-      { value: "want_to_read", label: "Want to Read" },
-      { value: "reading", label: "Currently Reading" },
-      { value: "read", label: "Read" },
-      { value: "dnf", label: "Did Not Finish" },
-    ],
-    dateField: () => ({ key: "started_at", label: "Started" }),
-    fetchable: true, gridStyle: "poster",
-    log: { enabled: true, label: "Notes", perPage: true },
-  },
-  play: {
-    statuses: [
-      { value: "want_to_play", label: "Want to Play" },
-      { value: "playing", label: "Playing" },
-      { value: "completed", label: "Completed" },
+      { value: "future",  label: "Future" },
+      { value: "present", label: "Present" },
+      { value: "past",    label: "Past" },
+      { value: "paused",  label: "Paused" },
       { value: "dropped", label: "Dropped" },
     ],
     dateField: () => ({ key: "started_at", label: "Started" }),
     fetchable: true, gridStyle: "poster",
+    unitLabel: "ep",
+    log: { enabled: true, label: "Episode Thoughts", perEpisode: true },
+  },
+  read: {
+    statuses: [
+      { value: "future",  label: "Future" },
+      { value: "present", label: "Present" },
+      { value: "past",    label: "Past" },
+      { value: "paused",  label: "Paused" },
+      { value: "dropped", label: "Dropped" },
+    ],
+    dateField: () => ({ key: "started_at", label: "Started" }),
+    fetchable: true, gridStyle: "poster",
+    unitLabel: "pages",
+    log: { enabled: true, label: "Notes", perPage: true },
+  },
+  play: {
+    statuses: [
+      { value: "future",  label: "Future" },
+      { value: "present", label: "Present" },
+      { value: "past",    label: "Past" },
+      { value: "paused",  label: "Paused" },
+      { value: "dropped", label: "Dropped" },
+    ],
+    dateField: () => ({ key: "started_at", label: "Started" }),
+    fetchable: true, gridStyle: "poster",
+    unitLabel: "hrs",
     log: { enabled: true, label: "Thoughts" },
   },
   listen: {
     statuses: [
-      { value: "want_to_listen", label: "Want to Listen" },
-      { value: "listening", label: "Listening" },
-      { value: "listened", label: "Listened" },
+      { value: "future",  label: "Future" },
+      { value: "present", label: "Present" },
+      { value: "past",    label: "Past" },
+      { value: "paused",  label: "Paused" },
+      { value: "dropped", label: "Dropped" },
     ],
     dateField: () => ({ key: "started_at", label: "Started" }),
     fetchable: true, gridStyle: "poster",
+    unitLabel: "ep",
     log: { enabled: true, label: "Thoughts", perEpisode: true },
   },
   link_watch: {
     statuses: [
-      { value: "saved", label: "Saved" },
-      { value: "watched", label: "Watched" },
+      { value: "future", label: "Future" },
+      { value: "past",   label: "Past" },
     ],
-    dateField: () => ({ key: "finished_at", label: "Watched On" }),
+    dateField: () => ({ key: "completed_at", label: "Completed" }),
     fetchable: true, fetchByUrl: true, gridStyle: "horizontal",
     log: { enabled: true, label: "Thoughts" },
   },
   link_read: {
     statuses: [
-      { value: "to_read", label: "To Read" },
-      { value: "read", label: "Read" },
+      { value: "future", label: "Future" },
+      { value: "past",   label: "Past" },
     ],
-    dateField: () => ({ key: "finished_at", label: "Read On" }),
+    dateField: () => ({ key: "completed_at", label: "Completed" }),
     fetchable: true, fetchByUrl: true, gridStyle: "poster",
     log: { enabled: true, label: "Highlights / Notes" },
   },
   entity: {
-    statuses: [{ value: "kept", label: "Kept" }],
+    statuses: [{ value: "past", label: "Past" }],
     dateField: () => null,
     fetchable: false, gridStyle: "info",
     log: { enabled: true, label: "Notes" },
   },
   text: {
-    statuses: [{ value: "kept", label: "Kept" }],
+    statuses: [{ value: "past", label: "Past" }],
     dateField: () => null,
     fetchable: false, gridStyle: "info",
     log: { enabled: false },
   },
   project: {
     statuses: [
-      { value: "idea", label: "Idea" },
-      { value: "building", label: "Building" },
-      { value: "shipped", label: "Shipped" },
-      { value: "shelved", label: "Shelved" },
+      { value: "future",  label: "Future" },
+      { value: "present", label: "Present" },
+      { value: "past",    label: "Past" },
+      { value: "paused",  label: "Paused" },
+      { value: "dropped", label: "Dropped" },
     ],
     dateField: () => ({ key: "started_at", label: "Started" }),
     fetchable: false, gridStyle: "info",
     log: { enabled: true, label: "Log" },
   },
   collection: {
-    statuses: [{ value: "kept", label: "Kept" }],
+    statuses: [{ value: "past", label: "Past" }],
     dateField: () => null,
     fetchable: false, gridStyle: "info",
     log: { enabled: false },
@@ -137,34 +204,49 @@ window.ARCHIVE_ARCHETYPES = {
 };
 
 // ============================================================
-// The 18 rooms. group -> ARCHIVE_GROUPS key (drives color).
+// Rooms. group -> ARCHIVE_GROUPS key (drives color).
 // ============================================================
 window.ARCHIVE_CATEGORIES = [
-  { slug: "movies",          label: "Movies",          icon: "movie",          group: "watch",  archetype: "watch_once"   },
-  { slug: "tv-shows",        label: "TV Shows",        icon: "tv",             group: "watch",  archetype: "watch_series" },
-  { slug: "anime",           label: "Anime",           icon: "animation",      group: "watch",  archetype: "watch_series" },
-  { slug: "youtube",         label: "YouTube",         icon: "smart_display",  group: "watch",  archetype: "link_watch"   },
-  { slug: "books",           label: "Books",           icon: "book",           group: "read",   archetype: "read"         },
-  { slug: "manga",           label: "Manga",           icon: "auto_stories",   group: "read",   archetype: "read"         },
-  { slug: "articles",        label: "Articles",        icon: "article",        group: "read",   archetype: "link_read"    },
-  { slug: "research-papers", label: "Research Papers", icon: "science",        group: "read",   archetype: "link_read"    },
-  { slug: "magazines",       label: "Magazines",       icon: "newspaper",      group: "read",   archetype: "link_read"    },
-  { slug: "games",           label: "Games",           icon: "sports_esports", group: "play",   archetype: "play"         },
-  { slug: "music",           label: "Music",           icon: "music_note",     group: "listen", archetype: "listen"       },
-  { slug: "podcasts",        label: "Podcasts",        icon: "podcasts",       group: "listen", archetype: "listen"       },
-  { slug: "journal",         label: "Journal",         icon: "edit_note",      group: "write",  archetype: "text"         },
-  { slug: "quotes",          label: "Quotes",          icon: "format_quote",   group: "write",  archetype: "text"         },
-  { slug: "ideas",           label: "Ideas",           icon: "lightbulb",      group: "write",  archetype: "text"         },
-  { slug: "people",          label: "People",          icon: "person",         group: "life",   archetype: "entity"       },
-  { slug: "projects",        label: "Projects",        icon: "construction",   group: "life",   archetype: "project"      },
-  { slug: "collections",     label: "Collections",     icon: "folder_special", group: "life",   archetype: "collection"   },
+  { slug: "movies",          label: "Movies",          icon: "movie",          group: "watch",  archetype: "watch_once",   mediaType: "movie" },
+  { slug: "tv-shows",        label: "TV Shows",        icon: "tv",             group: "watch",  archetype: "watch_series", mediaType: "tv" },
+  { slug: "anime",           label: "Anime",           icon: "animation",      group: "watch",  archetype: "watch_series", mediaType: "anime" },
+  { slug: "youtube",         label: "YouTube",         icon: "smart_display",  group: "watch",  archetype: "link_watch" },
+  { slug: "books",           label: "Books",           icon: "book",           group: "read",   archetype: "read",         mediaType: "book" },
+  { slug: "manga",           label: "Manga",           icon: "auto_stories",   group: "read",   archetype: "read",         mediaType: "manga" },
+  { slug: "comics",          label: "Comics",          icon: "menu_book",      group: "read",   archetype: "read",         mediaType: "comic" },
+  { slug: "articles",        label: "Articles",        icon: "article",        group: "read",   archetype: "link_read" },
+  { slug: "research-papers", label: "Research Papers", icon: "science",        group: "read",   archetype: "link_read" },
+  { slug: "magazines",       label: "Magazines",       icon: "newspaper",      group: "read",   archetype: "link_read" },
+  { slug: "games",           label: "Games",           icon: "sports_esports", group: "play",   archetype: "play",         mediaType: "game" },
+  { slug: "boardgames",      label: "Board Games",     icon: "casino",         group: "play",   archetype: "play",         mediaType: "boardgame" },
+  { slug: "music",           label: "Music",           icon: "music_note",     group: "listen", archetype: "listen" },
+  { slug: "podcasts",        label: "Podcasts",        icon: "podcasts",       group: "listen", archetype: "listen" },
+  { slug: "journal",         label: "Journal",         icon: "edit_note",      group: "write",  archetype: "text" },
+  { slug: "quotes",          label: "Quotes",          icon: "format_quote",   group: "write",  archetype: "text" },
+  { slug: "ideas",           label: "Ideas",           icon: "lightbulb",      group: "write",  archetype: "text" },
+  { slug: "people",          label: "People",          icon: "person",         group: "life",   archetype: "entity" },
+  { slug: "projects",        label: "Projects",        icon: "construction",   group: "life",   archetype: "project" },
+  { slug: "collections",     label: "Collections",     icon: "folder_special", group: "life",   archetype: "collection" },
 ];
 
 window.ArchiveConfigHelpers = {
   categoryFor(slug) { return window.ARCHIVE_CATEGORIES.find((c) => c.slug === slug); },
+  categoryForMediaType(mediaType) {
+    return window.ARCHIVE_CATEGORIES.find((c) => c.mediaType === mediaType) || null;
+  },
   archetypeFor(slug) {
     const cat = this.categoryFor(slug);
     return cat ? window.ARCHIVE_ARCHETYPES[cat.archetype] : null;
+  },
+  normalizeStatus(raw) {
+    if (!raw || typeof raw !== "string") return "future";
+    const key = raw.trim().toLowerCase();
+    return window.ARCHIVE_LEGACY_STATUS_MAP[key] || "future";
+  },
+  statusLabel(raw) {
+    const key = this.normalizeStatus(raw);
+    const found = (window.ARCHIVE_STATUSES || []).find((s) => s.value === key);
+    return found ? found.label : key;
   },
   groupColor(groupKey) {
     return (window.ARCHIVE_GROUPS[groupKey] || {}).color || "#FFFFFF";

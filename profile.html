@@ -23,7 +23,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
 <script defer src="/assets/js/tailwind-config.js"></script>
 <link href="/assets/css/brutalist.css" rel="stylesheet"/>
-<script defer src="https://unpkg.com/@supabase/supabase-js@2"></script>
 </head>
 <body class="bg-background text-on-surface font-body-md overflow-x-hidden min-h-screen pb-10">
 <div id="auth-gate"><div class="spin"></div></div>
@@ -52,6 +51,33 @@
     </div>
   </div>
 
+  <div class="curved-card p-5 mb-6" id="drive-sync-card">
+    <div class="flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Google Drive Vault</div>
+        <div id="profile-sync-status" class="font-body-md text-primary text-sm mt-1">Checking...</div>
+        <div id="profile-sync-time" class="font-meta-mono text-[10px] text-surface-variant mt-1"></div>
+      </div>
+      <button id="profile-sync-btn" class="sync-badge shrink-0">Sync Now</button>
+    </div>
+  </div>
+
+  <div class="curved-card p-5 mb-6">
+    <div class="flex items-center justify-between mb-3">
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Custom Lists</div>
+    </div>
+    <div id="profile-lists-root" class="flex flex-col gap-2 mb-3"></div>
+    <form id="profile-new-list-form" class="flex gap-2">
+      <input id="profile-new-list-input" class="field-input text-sm" placeholder="New list name..." type="text"/>
+      <button type="submit" class="sync-badge shrink-0">Add</button>
+    </form>
+  </div>
+
+  <div class="curved-card p-5 mb-6">
+    <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-3">Recent Activity</div>
+    <div id="profile-history-root"></div>
+  </div>
+
   <div class="curved-card p-5 flex items-center justify-between">
     <span class="font-body-md text-primary text-sm">Sign out</span>
     <button id="sign-out-btn" class="icon-btn"><span class="material-symbols-outlined">logout</span></button>
@@ -62,8 +88,9 @@
 <div id="archive-modal-root"></div>
 
 <script defer src="/assets/js/config.js"></script>
-<script defer src="/assets/js/supabase-client.js"></script>
+<script type="module" src="/assets/js/firebase-client.js"></script>
 <script defer src="/assets/js/auth.js"></script>
+<script defer src="/assets/js/drive-sync.js"></script>
 <script defer src="/assets/js/api.js"></script>
 <script defer src="/assets/js/datepicker.js"></script>
 <script defer src="/assets/js/components.js"></script>

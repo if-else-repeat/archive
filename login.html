@@ -23,7 +23,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
 <script defer src="/assets/js/tailwind-config.js"></script>
 <link href="/assets/css/brutalist.css" rel="stylesheet"/>
-<script defer src="https://unpkg.com/@supabase/supabase-js@2"></script>
 </head>
 <body class="bg-background text-on-surface font-body-md min-h-screen flex items-center justify-center p-6">
 <div id="auth-gate"><div class="spin"></div></div>
@@ -40,57 +39,39 @@
     <h1 id="form-title" class="font-headline-md text-primary uppercase mb-1">Sign in</h1>
     <p class="font-meta-mono text-[11px] text-surface-variant mb-6">One archive, one owner.</p>
     <form id="auth-form" class="flex flex-col gap-4">
-      <label class="field-label">EMAIL
-        <input name="email" type="email" required class="field-input mt-1" placeholder="you@example.com"/>
-      </label>
-      <label class="field-label">PASSWORD
-        <input name="password" type="password" required minlength="6" class="field-input mt-1" placeholder="••••••••"/>
-      </label>
-      <button id="submit-btn" type="submit" class="bg-primary-container text-on-primary-container border-3 border-black rounded-2xl p-3 font-headline-md uppercase brutalist-shadow-black active:translate-y-1 active:translate-x-1 active:shadow-none">Sign In</button>
+      <button id="submit-btn" type="submit" class="bg-primary-container text-on-primary-container border-3 border-black rounded-2xl p-3 font-headline-md uppercase brutalist-shadow-black active:translate-y-1 active:translate-x-1 active:shadow-none">Sign in with Google</button>
     </form>
-    <button id="toggle-mode" class="mt-4 font-meta-mono text-[11px] text-surface-variant hover:text-primary underline">New here? Create an account instead.</button>
     <p id="auth-status" class="font-meta-mono text-[11px] text-brut-cyan mt-4 hidden"></p>
   </div>
 </div>
 
 <script defer src="/assets/js/config.js"></script>
-<script defer src="/assets/js/supabase-client.js"></script>
+<script type="module" src="/assets/js/firebase-client.js"></script>
 <script defer src="/assets/js/auth.js"></script>
 <script>
 window.addEventListener("DOMContentLoaded", () => {
-  let mode = "signin"; // or "signup"
   const form = document.getElementById("auth-form");
-  const title = document.getElementById("form-title");
   const submitBtn = document.getElementById("submit-btn");
-  const toggle = document.getElementById("toggle-mode");
   const status = document.getElementById("auth-status");
 
-  toggle.addEventListener("click", () => {
-    mode = mode === "signin" ? "signup" : "signin";
-    title.textContent = mode === "signin" ? "Sign In" : "Create Account";
-    submitBtn.textContent = mode === "signin" ? "Sign In" : "Create Account";
-    toggle.textContent = mode === "signin" ? "New here? Create an account instead." : "Already have an account? Sign in instead.";
-    status.classList.add("hidden");
-  });
+  function showStatus(text) {
+    status.classList.remove("hidden");
+    status.textContent = text;
+  }
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const fd = new FormData(form);
-    const email = fd.get("email");
-    const password = fd.get("password");
-    status.classList.remove("hidden");
-    status.textContent = "WORKING...";
+    submitBtn.disabled = true;
+    showStatus("WORKING...");
 
-    const res = mode === "signin"
-      ? await window.ArchiveAuth.signIn(email, password)
-      : await window.ArchiveAuth.signUp(email, password);
-
+    const res = await window.ArchiveAuth.signInWithGoogle();
     if (!res.ok) {
-      status.textContent = `ERROR — ${res.error || "Supabase not configured yet."}`;
+      submitBtn.disabled = false;
+      showStatus(`ERROR — ${res.error || "Firebase not configured yet."}`);
       return;
     }
-    if (mode === "signup" && res.needsConfirmation) {
-      status.textContent = "ACCOUNT CREATED — CHECK YOUR EMAIL TO CONFIRM, THEN SIGN IN.";
+    if (res.redirecting) {
+      showStatus("REDIRECTING TO GOOGLE...");
       return;
     }
     const next = new URLSearchParams(window.location.search).get("next") || "/";
@@ -103,9 +84,11 @@ window.addEventListener("DOMContentLoaded", () => {
     if (session) {
       const next = new URLSearchParams(window.location.search).get("next") || "/";
       window.location.href = next;
-    } else {
-      window.ArchiveAuth.revealApp();
+      return;
     }
+    const priorError = window.ArchiveAuth.consumeAuthError?.();
+    if (priorError) showStatus(`ERROR — ${priorError}`);
+    window.ArchiveAuth.revealApp();
   })();
 });
 </script>

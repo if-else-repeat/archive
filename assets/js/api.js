@@ -1,165 +1,1312 @@
 // ============================================================
-// ARCHIVE — data layer. Every page goes through these functions only.
+// ARCHIVE — data layer & local-first Google Drive sync engine.
+// Every page goes through window.ArchiveAPI only.
+// Primary local cache: IndexedDB (archive_local_db v2)
+// Remote vault: Google Drive Archive_Data/database.json + posters/
 // ============================================================
 
 window.ArchiveAPI = (function () {
   const cfg = window.ARCHIVE_CONFIG;
-  const sb = window.archiveSupabase;
   const cats = window.ARCHIVE_CATEGORIES;
-  const { slugify } = window.ArchiveConfigHelpers;
+  const { slugify, normalizeStatus, categoryFor, categoryForMediaType } = window.ArchiveConfigHelpers;
 
-  const MOCK_TITLES = {
-    movies: ["Interstellar", "Arrival", "Paprika", "The Zone of Interest"],
-    "tv-shows": ["Severance", "The Bear", "Chernobyl"],
-    anime: ["Evangelion", "Monster", "Mushishi"],
-    youtube: ["Kurzgesagt — Entropy", "Veritasium — Why Gravity Is Not a Force"],
-    books: ["The Dispossessed", "Sapiens", "Blindsight", "Norwegian Wood"],
-    manga: ["Vagabond", "Vinland Saga"],
-    articles: ["The Tail End — Wait But Why", "Ink & Switch — Local First"],
-    "research-papers": ["Attention Is All You Need", "The Bitter Lesson"],
-    magazines: ["Wired, March 2026", "MIT Tech Review Q1"],
-    games: ["Disco Elysium", "Outer Wilds", "Hades"],
-    music: ["In Rainbows", "To Pimp a Butterfly"],
-    podcasts: ["Lex Fridman #412", "Dwarkesh — On Intelligence"],
-    journal: ["On finishing what I start", "3am thought about Bihar"],
-    quotes: ["The universe is not obligated to make sense to you."],
-    ideas: ["What if search was a conversation"],
-    people: ["Stephen Hawking", "Ursula K. Le Guin"],
-    projects: ["Digital Garden v2", "DoubtLens polish pass"],
-    collections: ["Films about time", "Bihar-rooted writing"],
+  const DB_NAME = "archive_local_db";
+  const DB_VERSION = 2;
+  const STORE_ITEMS = "items";
+  const STORE_LOGS = "item_logs";
+  const STORE_LISTS = "lists";
+  const STORE_HISTORY = "history";
+  const STORE_POSTERS = "posters_cache";
+
+  const LS_ITEMS_KEY = "archive_local_items_v1";
+  const LS_LOGS_KEY = "archive_local_logs_v1";
+  const LS_LISTS_KEY = "archive_local_lists_v1";
+  const LS_HISTORY_KEY = "archive_local_history_v1";
+  const LS_INIT_KEY = "archive_local_initialized_v2";
+  const LS_DIRTY_KEY = "archive_drive_dirty_v1";
+  const LS_LAST_SYNC_KEY = "archive_drive_last_sync_v1";
+  const LS_DELETED_ITEMS_KEY = "archive_deleted_items_v1";
+  const LS_DELETED_LISTS_KEY = "archive_deleted_lists_v1";
+
+  const PUSH_DEBOUNCE_MS = 1500;
+
+  const CATEGORY_TO_MEDIA_TYPE = {
+    movies: "movie",
+    movie: "movie",
+    "tv-shows": "tv",
+    tv: "tv",
+    anime: "anime",
+    manga: "manga",
+    books: "book",
+    book: "book",
+    games: "game",
+    game: "game",
+    comics: "comic",
+    comic: "comic",
+    boardgames: "boardgame",
+    "board-games": "boardgame",
+    boardgame: "boardgame",
   };
 
-  function mockItemsFor(slug) {
-    const titles = MOCK_TITLES[slug] || [];
-    const arch = window.ArchiveConfigHelpers.archetypeFor(slug);
-    return titles.map((title, i) => ({
-      id: `${slug}-${i}`,
-      category: slug,
-      slug: slugify(title),
-      title,
-      status: arch.statuses[i % arch.statuses.length].value,
-      poster_url: "",
-      note: i === 0 ? "Still thinking about this one." : "",
-      added_at: new Date(Date.now() - i * 86400000 * 3).toISOString(),
-      scheduled_for: null,
+  function makeId(prefix = "id") {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  function userId() { return window.__archiveUserId || "local-owner"; }
+
+  function toStringArray(val) {
+    if (Array.isArray(val)) return val.map((x) => String(x || "").trim()).filter(Boolean);
+    if (typeof val === "string") return val.split(",").map((x) => x.trim()).filter(Boolean);
+    return [];
+  }
+
+  function parseScore(val) {
+    if (val === "" || val === null || val === undefined) return null;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return null;
+    const clamped = Math.max(0, Math.min(10, Math.round(n * 2) / 2));
+    return clamped;
+  }
+
+  function parseIntOrNull(val) {
+    if (val === "" || val === null || val === undefined) return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(0, Math.round(n)) : null;
+  }
+
+  function normalizeSeasonArray(seasons) {
+    if (!Array.isArray(seasons)) return [];
+    return seasons.map((s) => ({
+      season_number: Number(s.season_number ?? 0),
+      name: s.name || `Season ${s.season_number ?? 0}`,
+      episode_count: Number(s.episode_count ?? (Array.isArray(s.episodes) ? s.episodes.length : 0)),
+      air_date: s.air_date || null,
+      poster_url: s.poster_url || null,
+      watched_episodes: Array.isArray(s.watched_episodes)
+        ? [...new Set(s.watched_episodes.map(Number).filter((n) => Number.isFinite(n) && n >= 1))].sort((a, b) => a - b)
+        : [],
+      episodes: Array.isArray(s.episodes)
+        ? s.episodes.map((ep) => ({
+            episode_number: Number(ep.episode_number ?? 0),
+            name: ep.name || `Episode ${ep.episode_number ?? 0}`,
+            air_date: ep.air_date || null,
+            runtime: ep.runtime ?? null,
+            overview: ep.overview || null,
+            still_url: ep.still_url || null,
+          }))
+        : [],
     }));
   }
 
-  function userId() { return window.__archiveUserId || null; }
+  function normalizeItem(raw = {}) {
+    const cat = categoryFor(raw.category) || categoryForMediaType(raw.media_type) || cats[0];
+    const mediaType = raw.media_type || CATEGORY_TO_MEDIA_TYPE[cat.slug] || cat.slug;
+    const createdAt = raw.created_at || raw.added_at || new Date().toISOString();
+    const updatedAt = raw.updated_at || createdAt;
+    const overview = raw.overview ?? raw.metadata?.description ?? "";
+    const status = normalizeStatus(raw.status);
+    const seasons = mediaType === "tv" || Array.isArray(raw.seasons)
+      ? normalizeSeasonArray(raw.seasons)
+      : [];
+    const genres = toStringArray(raw.genres ?? raw.metadata?.genres);
+    const creators = toStringArray(raw.creators ?? raw.metadata?.creators);
+    const totalUnits = raw.total_units !== undefined
+      ? parseIntOrNull(raw.total_units)
+      : parseIntOrNull(String(raw.metadata?.total_units || "").match(/\d+/)?.[0]);
+    const unitLabel = raw.unit_label || window.ArchiveConfigHelpers.archetypeFor(cat.slug)?.unitLabel || null;
+    const externalIds = (raw.external_ids && typeof raw.external_ids === "object")
+      ? raw.external_ids
+      : (raw.metadata?.external_ids && typeof raw.metadata.external_ids === "object")
+      ? raw.metadata.external_ids
+      : {};
+
+    return {
+      id: raw.id || makeId("item"),
+      user_id: raw.user_id || userId(),
+      category: raw.category || cat.slug,
+      slug: raw.slug || slugify(raw.title || "") || makeId("slug"),
+      source: raw.source || raw.metadata?.source || (raw.is_manual ? "manual" : "manual"),
+      external_id: raw.external_id !== undefined && raw.external_id !== null ? String(raw.external_id) : "",
+      media_type: mediaType,
+      title: String(raw.title || "").trim(),
+      original_title: raw.original_title || null,
+      release_date: raw.release_date || raw.metadata?.release_date || null,
+      year: raw.year !== undefined && raw.year !== null && raw.year !== "" ? String(raw.year) : "",
+      overview: overview ? String(overview) : "",
+      genres,
+      creators,
+      poster_url: raw.poster_url || "",
+      poster_drive_id: raw.poster_drive_id || null,
+      poster_custom: Boolean(raw.poster_custom),
+      external_ids: externalIds,
+      is_manual: Boolean(raw.is_manual || raw.source === "manual"),
+      status,
+      score: parseScore(raw.score),
+      progress: parseIntOrNull(raw.progress) ?? 0,
+      total_units: totalUnits,
+      unit_label: unitLabel,
+      repeats: parseIntOrNull(raw.repeats) ?? 0,
+      started_at: raw.started_at || null,
+      completed_at: raw.completed_at || raw.finished_at || null,
+      notes: raw.notes ?? raw.note ?? "",
+      list_ids: Array.isArray(raw.list_ids) ? [...new Set(raw.list_ids.filter(Boolean))] : [],
+      seasons,
+      metadata: {
+        ...(raw.metadata || {}),
+        description: overview ? String(overview) : "",
+        genres,
+        creators,
+        external_ids: externalIds,
+      },
+      added_at: createdAt,
+      created_at: createdAt,
+      updated_at: updatedAt,
+    };
+  }
+
+  // ---------------- IndexedDB v2 with localStorage fallback ----------------
+  let dbPromise = null;
+
+  function openDb() {
+    if (typeof indexedDB === "undefined") return Promise.resolve(null);
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_ITEMS)) db.createObjectStore(STORE_ITEMS, { keyPath: "id" });
+          if (!db.objectStoreNames.contains(STORE_LOGS)) db.createObjectStore(STORE_LOGS, { keyPath: "id" });
+          if (!db.objectStoreNames.contains(STORE_LISTS)) db.createObjectStore(STORE_LISTS, { keyPath: "id" });
+          if (!db.objectStoreNames.contains(STORE_HISTORY)) db.createObjectStore(STORE_HISTORY, { keyPath: "id" });
+          if (!db.objectStoreNames.contains(STORE_POSTERS)) db.createObjectStore(STORE_POSTERS, { keyPath: "fileId" });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    return dbPromise;
+  }
+
+  function lsRead(key, fallback = []) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function lsWrite(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function idbGetAll(storeName) {
+    const db = await openDb();
+    if (!db || !db.objectStoreNames.contains(storeName)) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(storeName, "readonly");
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function idbPut(storeName, record) {
+    const db = await openDb();
+    if (!db || !db.objectStoreNames.contains(storeName)) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(storeName, "readwrite");
+        const req = tx.objectStore(storeName).put(record);
+        req.onsuccess = () => resolve(true);
+        req.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
+  async function idbPutMany(storeName, records) {
+    const db = await openDb();
+    if (!db || !db.objectStoreNames.contains(storeName)) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(storeName, "readwrite");
+        const store = tx.objectStore(storeName);
+        records.forEach((rec) => store.put(rec));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
+  async function idbDelete(storeName, key) {
+    const db = await openDb();
+    if (!db || !db.objectStoreNames.contains(storeName)) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(storeName, "readwrite");
+        const req = tx.objectStore(storeName).delete(key);
+        req.onsuccess = () => resolve(true);
+        req.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
+  async function storeGetAll(storeName, lsKey) {
+    const fromIdb = await idbGetAll(storeName);
+    if (Array.isArray(fromIdb)) return fromIdb;
+    return lsRead(lsKey, []);
+  }
+
+  async function storePut(storeName, lsKey, record) {
+    const ok = await idbPut(storeName, record);
+    if (!ok) {
+      const list = lsRead(lsKey, []);
+      const idx = list.findIndex((r) => r.id === record.id);
+      if (idx === -1) list.push(record);
+      else list[idx] = record;
+      if (!lsWrite(lsKey, list)) return false;
+    }
+    return true;
+  }
+
+  async function storePutMany(storeName, lsKey, records) {
+    if (!records.length) return true;
+    const ok = await idbPutMany(storeName, records);
+    if (!ok) {
+      const existing = lsRead(lsKey, []);
+      const map = new Map(existing.map((r) => [r.id, r]));
+      records.forEach((r) => map.set(r.id, r));
+      if (!lsWrite(lsKey, [...map.values()])) return false;
+    }
+    return true;
+  }
+
+  async function storeDelete(storeName, lsKey, id) {
+    await idbDelete(storeName, id);
+    const list = lsRead(lsKey, []);
+    if (list.length) {
+      lsWrite(lsKey, list.filter((r) => r.id !== id));
+    }
+    return true;
+  }
+
+  // ---------------- Sync state machine ----------------
+  const syncListeners = new Set();
+  let syncState = "offline";
+  let syncMessage = "Local only";
+  let lastSyncedAt = (() => {
+    try { return localStorage.getItem(LS_LAST_SYNC_KEY) || null; } catch { return null; }
+  })();
+  let dirty = (() => {
+    try { return localStorage.getItem(LS_DIRTY_KEY) === "1"; } catch { return false; }
+  })();
+  let pushTimer = null;
+  let activeSyncPromise = null;
+
+  function setDirty(flag) {
+    dirty = Boolean(flag);
+    try {
+      if (dirty) localStorage.setItem(LS_DIRTY_KEY, "1");
+      else localStorage.removeItem(LS_DIRTY_KEY);
+    } catch {}
+  }
+
+  function setSyncState(nextState, message = "") {
+    syncState = nextState;
+    syncMessage = message;
+    const payload = { state: syncState, message: syncMessage, lastSyncedAt, dirty };
+    syncListeners.forEach((fn) => {
+      try { fn(payload); } catch {}
+    });
+    try {
+      window.dispatchEvent(new CustomEvent("archive:sync-state", { detail: payload }));
+    } catch {}
+  }
+
+  function getSyncState() {
+    return { state: syncState, message: syncMessage, lastSyncedAt, dirty };
+  }
+
+  function onSyncStateChange(fn) {
+    if (typeof fn !== "function") return () => {};
+    syncListeners.add(fn);
+    try { fn(getSyncState()); } catch {}
+    return () => syncListeners.delete(fn);
+  }
+
+  function getDeletedMap(lsKey) {
+    return lsRead(lsKey, {});
+  }
+
+  function markDeleted(lsKey, id) {
+    const map = getDeletedMap(lsKey);
+    if (map && typeof map === "object") {
+      map[id] = Date.now();
+      lsWrite(lsKey, map);
+    }
+  }
+
+  function clearDeleted(lsKey, id) {
+    const map = getDeletedMap(lsKey);
+    if (map && map[id]) {
+      delete map[id];
+      lsWrite(lsKey, map);
+    }
+  }
+
+  // ---------------- Poster Blob -> ObjectURL cache ----------------
+  const objectUrlCache = new Map();
+
+  function getPosterObjectUrlSync(item) {
+    if (!item) return "";
+    if (item.poster_drive_id && objectUrlCache.has(item.poster_drive_id)) {
+      return objectUrlCache.get(item.poster_drive_id);
+    }
+    return item.poster_url || "";
+  }
+
+  async function resolvePosterUrl(item) {
+    if (!item) return "";
+    const driveId = item.poster_drive_id;
+    if (!driveId) return item.poster_url || "";
+    if (objectUrlCache.has(driveId)) return objectUrlCache.get(driveId);
+
+    if (window.ArchiveDrive) {
+      try {
+        const cached = await window.ArchiveDrive.getCachedPosterBlob(driveId);
+        if (cached) {
+          const url = URL.createObjectURL(cached);
+          objectUrlCache.set(driveId, url);
+          return url;
+        }
+        if (window.ArchiveDrive.hasToken() && !driveId.startsWith("local-")) {
+          const downloaded = await window.ArchiveDrive.downloadPosterBlob(driveId);
+          if (downloaded) {
+            const url = URL.createObjectURL(downloaded);
+            objectUrlCache.set(driveId, url);
+            return url;
+          }
+        }
+      } catch (err) {
+        if (err.code === "NEEDS_REAUTH") setSyncState("needs_reauth", "Reconnect Drive to sync posters");
+      }
+    }
+    return item.poster_url || "";
+  }
+
+  function hydratePostersIn(rootEl = document) {
+    const imgs = rootEl.querySelectorAll("img[data-poster-drive-id]");
+    imgs.forEach(async (img) => {
+      const driveId = img.dataset.posterDriveId;
+      if (!driveId) return;
+      if (objectUrlCache.has(driveId)) {
+        img.src = objectUrlCache.get(driveId);
+        return;
+      }
+      const fallback = img.dataset.posterFallback || "";
+      const resolved = await resolvePosterUrl({ poster_drive_id: driveId, poster_url: fallback });
+      if (resolved && img.isConnected) img.src = resolved;
+    });
+  }
+
+  async function archiveRemotePoster(itemId) {
+    try {
+      const all = await readAllItems();
+      const item = all.find((i) => i.id === itemId);
+      if (!item || !item.poster_url || item.poster_drive_id || item.poster_custom) return;
+      if (!/^https:\/\//i.test(item.poster_url)) return;
+      if (!window.ArchiveDrive || !window.ArchiveDrive.hasToken()) return;
+
+      const proxyUrl = `${cfg.PROXY_IMAGE_ENDPOINT}?url=${encodeURIComponent(item.poster_url)}`;
+      const res = await fetch(proxyUrl);
+      if (!res.ok) return;
+      const rawBlob = await res.blob();
+      const webpBlob = await window.ArchiveDrive.compressToWebP(rawBlob, 600, 0.82);
+
+      const safeName = `${slugify(item.title) || item.id}-${Date.now()}.webp`;
+      const uploaded = await window.ArchiveDrive.uploadPoster(webpBlob, safeName);
+      if (!uploaded?.fileId) return;
+
+      await window.ArchiveDrive.putCachedPosterBlob(uploaded.fileId, webpBlob);
+      objectUrlCache.set(uploaded.fileId, URL.createObjectURL(webpBlob));
+
+      const freshAll = await readAllItems();
+      const freshItem = freshAll.find((i) => i.id === itemId);
+      if (!freshItem || freshItem.poster_custom) return;
+
+      const updated = normalizeItem({
+        ...freshItem,
+        poster_drive_id: uploaded.fileId,
+        poster_custom: false,
+        updated_at: new Date().toISOString(),
+      });
+      await storePut(STORE_ITEMS, LS_ITEMS_KEY, updated);
+      schedulePush();
+      hydratePostersIn(document);
+    } catch (err) {
+      if (err?.code === "NEEDS_REAUTH") setSyncState("needs_reauth", "Reconnect Drive");
+      else console.warn("[Archive] Background poster archive skipped:", err?.message || err);
+    }
+  }
+
+  // ---------------- Core local reads/writes ----------------
+  let initPromise = null;
+
+  async function ensureInitialized() {
+    if (initPromise) return initPromise;
+    initPromise = (async () => {
+      try {
+        localStorage.setItem(LS_INIT_KEY, "1");
+      } catch {}
+      // Trigger non-blocking background Drive sync after initial local setup
+      setTimeout(() => {
+        syncWithDrive().catch(() => {});
+      }, 0);
+    })();
+    return initPromise;
+  }
+
+  async function readAllItems() {
+    await ensureInitialized();
+    const raw = await storeGetAll(STORE_ITEMS, LS_ITEMS_KEY);
+    return raw.map(normalizeItem);
+  }
+
+  async function readAllLogs() {
+    await ensureInitialized();
+    return storeGetAll(STORE_LOGS, LS_LOGS_KEY);
+  }
+
+  async function readAllLists() {
+    await ensureInitialized();
+    const lists = await storeGetAll(STORE_LISTS, LS_LISTS_KEY);
+    return lists.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  }
+
+  async function readAllHistory() {
+    await ensureInitialized();
+    const history = await storeGetAll(STORE_HISTORY, LS_HISTORY_KEY);
+    return history.sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+  }
+
+  async function recordHistory(item, action, details = "") {
+    if (!item) return null;
+    const entry = {
+      id: makeId("hist"),
+      item_id: item.id,
+      item_title: item.title || "Untitled",
+      media_type: item.media_type || item.category || "",
+      action,
+      details,
+      timestamp: new Date().toISOString(),
+    };
+    await storePut(STORE_HISTORY, LS_HISTORY_KEY, entry);
+    return entry;
+  }
+
+  // ---------------- Drive sync & merge ----------------
+  function mergeByUpdatedAt(localArr, remoteArr, deletedMap = {}, normalizer = (x) => x) {
+    const map = new Map();
+    const safeDeleted = deletedMap && typeof deletedMap === "object" ? deletedMap : {};
+
+    for (const r of remoteArr || []) {
+      if (!r?.id) continue;
+      if (safeDeleted[r.id]) {
+        const remoteTs = new Date(r.updated_at || r.created_at || 0).getTime();
+        if (safeDeleted[r.id] >= remoteTs) continue;
+      }
+      map.set(r.id, normalizer(r));
+    }
+
+    let localNewer = false;
+    for (const l of localArr || []) {
+      if (!l?.id) continue;
+      const norm = normalizer(l);
+      const existing = map.get(norm.id);
+      if (!existing) {
+        map.set(norm.id, norm);
+        localNewer = true;
+      } else {
+        const lt = new Date(norm.updated_at || norm.created_at || 0).getTime();
+        const rt = new Date(existing.updated_at || existing.created_at || 0).getTime();
+        if (lt > rt) {
+          map.set(norm.id, norm);
+          localNewer = true;
+        }
+      }
+    }
+
+    return { merged: [...map.values()], localNewer };
+  }
+
+  function mergeHistory(localArr, remoteArr) {
+    const map = new Map();
+    for (const h of remoteArr || []) {
+      if (h?.id) map.set(h.id, h);
+    }
+    let localAdded = false;
+    for (const h of localArr || []) {
+      if (h?.id && !map.has(h.id)) {
+        map.set(h.id, h);
+        localAdded = true;
+      }
+    }
+    const merged = [...map.values()].sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+    return { merged, localAdded };
+  }
+
+  async function buildDatabaseObject() {
+    const [items, lists, history] = await Promise.all([
+      readAllItems(),
+      readAllLists(),
+      readAllHistory(),
+    ]);
+    return {
+      version: 1,
+      updated_at: new Date().toISOString(),
+      items,
+      lists,
+      history,
+    };
+  }
+
+  function schedulePush() {
+    setDirty(true);
+    if (pushTimer) clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => {
+      pushTimer = null;
+      pushNow().catch(() => {});
+    }, PUSH_DEBOUNCE_MS);
+  }
+
+  async function pushNow() {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setSyncState("offline", "Offline — saved locally");
+      return { ok: false, state: "offline" };
+    }
+    if (!window.ArchiveDrive || !window.ArchiveDrive.hasToken()) {
+      setSyncState("needs_reauth", "Reconnect Drive to sync");
+      return { ok: false, state: "needs_reauth" };
+    }
+
+    setSyncState("syncing", "Syncing to Drive...");
+    try {
+      const db = await buildDatabaseObject();
+      await window.ArchiveDrive.pushDatabase(db);
+      setDirty(false);
+      lastSyncedAt = new Date().toISOString();
+      try { localStorage.setItem(LS_LAST_SYNC_KEY, lastSyncedAt); } catch {}
+      setSyncState("synced", "Synced with Drive");
+      return { ok: true, state: "synced" };
+    } catch (err) {
+      if (err?.code === "NEEDS_REAUTH") {
+        setSyncState("needs_reauth", "Reconnect Drive to sync");
+        return { ok: false, state: "needs_reauth" };
+      }
+      if (err?.code === "OFFLINE") {
+        setSyncState("offline", "Offline — saved locally");
+        return { ok: false, state: "offline" };
+      }
+      console.warn("[Archive] Drive push failed:", err?.message || err);
+      setSyncState("offline", "Sync paused — saved locally");
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
+  async function syncWithDrive() {
+    if (activeSyncPromise) return activeSyncPromise;
+
+    activeSyncPromise = (async () => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setSyncState("offline", "Offline — saved locally");
+        return { ok: false, state: "offline" };
+      }
+      if (!window.ArchiveDrive || !window.ArchiveDrive.hasToken()) {
+        setSyncState("needs_reauth", "Reconnect Drive");
+        return { ok: false, state: "needs_reauth" };
+      }
+
+      setSyncState("syncing", "Syncing with Drive...");
+      try {
+        const remote = await window.ArchiveDrive.pullDatabase();
+        const [localItems, localLists, localHistory] = await Promise.all([
+          storeGetAll(STORE_ITEMS, LS_ITEMS_KEY),
+          storeGetAll(STORE_LISTS, LS_LISTS_KEY),
+          storeGetAll(STORE_HISTORY, LS_HISTORY_KEY),
+        ]);
+
+        if (!remote) {
+          // Brand new vault — upload whatever exists locally
+          const db = {
+            version: 1,
+            updated_at: new Date().toISOString(),
+            items: localItems.map(normalizeItem),
+            lists: localLists,
+            history: localHistory,
+          };
+          await window.ArchiveDrive.pushDatabase(db);
+          setDirty(false);
+          lastSyncedAt = new Date().toISOString();
+          try { localStorage.setItem(LS_LAST_SYNC_KEY, lastSyncedAt); } catch {}
+          setSyncState("synced", "Vault ready");
+          return { ok: true, state: "synced", updated: false };
+        }
+
+        const itemsMerge = mergeByUpdatedAt(localItems, remote.items, getDeletedMap(LS_DELETED_ITEMS_KEY), normalizeItem);
+        const listsMerge = mergeByUpdatedAt(localLists, remote.lists, getDeletedMap(LS_DELETED_LISTS_KEY));
+        const historyMerge = mergeHistory(localHistory, remote.history);
+
+        await Promise.all([
+          storePutMany(STORE_ITEMS, LS_ITEMS_KEY, itemsMerge.merged),
+          storePutMany(STORE_LISTS, LS_LISTS_KEY, listsMerge.merged),
+          storePutMany(STORE_HISTORY, LS_HISTORY_KEY, historyMerge.merged),
+        ]);
+
+        const needsPush = dirty || itemsMerge.localNewer || listsMerge.localNewer || historyMerge.localAdded;
+        if (needsPush) {
+          await window.ArchiveDrive.pushDatabase({
+            version: 1,
+            updated_at: new Date().toISOString(),
+            items: itemsMerge.merged,
+            lists: listsMerge.merged,
+            history: historyMerge.merged,
+          });
+        }
+
+        setDirty(false);
+        lastSyncedAt = new Date().toISOString();
+        try { localStorage.setItem(LS_LAST_SYNC_KEY, lastSyncedAt); } catch {}
+        setSyncState("synced", "Synced with Drive");
+        try {
+          window.dispatchEvent(new CustomEvent("archive:data-synced"));
+        } catch {}
+        return { ok: true, state: "synced", updated: true };
+      } catch (err) {
+        if (err?.code === "NEEDS_REAUTH") {
+          setSyncState("needs_reauth", "Reconnect Drive");
+          return { ok: false, state: "needs_reauth" };
+        }
+        if (err?.code === "OFFLINE") {
+          setSyncState("offline", "Offline — saved locally");
+          return { ok: false, state: "offline" };
+        }
+        console.warn("[Archive] Drive sync failed:", err?.message || err);
+        setSyncState("offline", "Sync error — using local copy");
+        return { ok: false, error: err?.message || String(err) };
+      } finally {
+        activeSyncPromise = null;
+      }
+    })();
+
+    return activeSyncPromise;
+  }
+
+  async function reconnectDrive() {
+    const res = await window.ArchiveAuth.signInWithGoogle();
+    if (!res.ok) return res;
+    if (res.redirecting) return res;
+    return await syncWithDrive();
+  }
+
+  // Listen to browser online/offline transitions
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", () => {
+      syncWithDrive().catch(() => {});
+    });
+    window.addEventListener("offline", () => {
+      setSyncState("offline", "Offline — saved locally");
+    });
+  }
+
+  // ---------------- Public CRUD API ----------------
 
   async function fetchCounts() {
-    if (!sb || cfg.USE_MOCK_DATA) {
-      const counts = {};
-      cats.forEach((c) => (counts[c.slug] = (MOCK_TITLES[c.slug] || []).length));
-      return counts;
-    }
-    const { data, error } = await sb.from("items").select("category, id").eq("user_id", userId());
-    if (error) { console.error(error); return {}; }
+    const items = await readAllItems();
     const counts = {};
-    data.forEach((row) => (counts[row.category] = (counts[row.category] || 0) + 1));
+    cats.forEach((c) => (counts[c.slug] = 0));
+    items.forEach((row) => {
+      counts[row.category] = (counts[row.category] || 0) + 1;
+    });
     return counts;
   }
 
-  async function fetchItems(slug, { sort = "recent", status = null } = {}) {
-    if (!sb || cfg.USE_MOCK_DATA) return mockItemsFor(slug);
-    let q = sb.from("items").select("*").eq("category", slug).eq("user_id", userId());
-    if (status) q = q.eq("status", status);
-    q = sort === "recent" ? q.order("added_at", { ascending: false }) : q.order("title");
-    const { data, error } = await q;
-    if (error) { console.error(error); return []; }
-    return data;
+  async function fetchItems(slug, { sort = "recent", status = null, listId = null } = {}) {
+    const all = await readAllItems();
+    let list = slug ? all.filter((item) => item.category === slug) : all.slice();
+    if (status) {
+      const normalizedFilter = normalizeStatus(status);
+      list = list.filter((item) => normalizeStatus(item.status) === normalizedFilter);
+    }
+    if (listId) {
+      list = list.filter((item) => Array.isArray(item.list_ids) && item.list_ids.includes(listId));
+    }
+    if (sort === "recent") {
+      list.sort((a, b) => new Date(b.updated_at || b.added_at || 0) - new Date(a.updated_at || a.added_at || 0));
+    } else if (sort === "score") {
+      list.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+    } else {
+      list.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+    }
+    return list;
   }
 
-  // Plain reverse-chronological stream across every room — this is the Feed.
   async function fetchChronological(limit = 40) {
-    if (!sb || cfg.USE_MOCK_DATA) {
-      const all = cats.flatMap((c) => mockItemsFor(c.slug));
-      return all.sort((a, b) => new Date(b.added_at) - new Date(a.added_at)).slice(0, limit);
-    }
-    const { data, error } = await sb.from("items").select("*").eq("user_id", userId()).order("added_at", { ascending: false }).limit(limit);
-    if (error) { console.error(error); return []; }
-    return data;
+    const all = await readAllItems();
+    return all
+      .sort((a, b) => new Date(b.added_at || b.created_at || 0) - new Date(a.added_at || a.created_at || 0))
+      .slice(0, limit);
   }
 
   async function fetchItemBySlug(category, itemSlug) {
-    if (!sb || cfg.USE_MOCK_DATA) return mockItemsFor(category).find((i) => i.slug === itemSlug) || null;
-    const { data, error } = await sb.from("items").select("*").eq("category", category).eq("slug", itemSlug).eq("user_id", userId()).maybeSingle();
-    if (error) { console.error(error); return null; }
-    return data;
+    const all = await readAllItems();
+    return all.find((i) => i.category === category && i.slug === itemSlug) || null;
+  }
+
+  async function fetchItemById(id) {
+    const all = await readAllItems();
+    return all.find((i) => i.id === id) || null;
   }
 
   async function fetchLogs(itemId) {
-    if (!sb || cfg.USE_MOCK_DATA) return [];
-    const { data, error } = await sb.from("item_logs").select("*").eq("item_id", itemId).order("log_date", { ascending: false });
-    if (error) { console.error(error); return []; }
-    return data;
+    const logs = await readAllLogs();
+    return logs
+      .filter((l) => l.item_id === itemId)
+      .sort((a, b) => new Date(b.log_date || b.created_at || 0) - new Date(a.log_date || a.created_at || 0));
+  }
+
+  async function fetchHistory(itemId = null, limit = 100) {
+    const all = await readAllHistory();
+    const filtered = itemId ? all.filter((h) => h.item_id === itemId) : all;
+    return filtered.slice(0, limit);
+  }
+
+  function buildLegacyExtra(item) {
+    const extra = {};
+    if (item.source) extra.source = item.source;
+    if (item.creators && item.creators.length) extra.creators = item.creators;
+    if (item.genres && item.genres.length) extra.genres = item.genres;
+    if (item.total_units != null) {
+      extra.total_units = item.unit_label ? `${item.total_units} ${item.unit_label}` : item.total_units;
+    }
+    if (item.release_date) extra.release_date = item.release_date;
+    if (item.external_ids && Object.keys(item.external_ids).length) {
+      extra.external_ids = item.external_ids;
+    }
+    return Object.keys(extra).length ? extra : null;
   }
 
   async function fetchMetadata(category, query, url = "") {
+    const mediaType = CATEGORY_TO_MEDIA_TYPE[category];
+    const searchQuery = (query || url || "").trim();
+    if (!searchQuery || !mediaType) return { found: false, results: [], candidates: [] };
+
     try {
-      const res = await fetch(cfg.FETCH_METADATA_ENDPOINT, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ category, query, url }),
-      });
-      return res.ok ? await res.json() : { found: false };
-    } catch (e) { return { found: false }; }
-  }
-
-  // Upload a user-picked poster image. Supabase Storage if configured,
-  // otherwise a base64 data URL so it still works in mock/dev mode.
-  async function uploadPoster(file) {
-    if (!file) return { ok: false };
-    if (!sb || cfg.USE_MOCK_DATA) {
-      return new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve({ ok: true, url: reader.result });
-        reader.readAsDataURL(file);
-      });
+      const endpoint = `${cfg.FETCH_METADATA_ENDPOINT}?action=search&type=${encodeURIComponent(mediaType)}&q=${encodeURIComponent(searchQuery)}`;
+      const res = await fetch(endpoint);
+      if (!res.ok) return { found: false, results: [], candidates: [] };
+      const data = await res.json();
+      const results = Array.isArray(data?.results) ? data.results : [];
+      return {
+        found: results.length > 0,
+        results,
+        source: data?.source || null,
+        warning: data?.warning || null,
+        detected_category: category,
+        candidates: results.map((r) => ({
+          title: r.title,
+          year: r.year ? String(r.year) : "",
+          description: r.overview || "",
+          poster_url: r.poster_url || "",
+          extra: buildLegacyExtra(r),
+          _normalized: r,
+        })),
+      };
+    } catch (e) {
+      console.warn("[Archive] Metadata fetch failed:", e);
+      return { found: false, results: [], candidates: [] };
     }
-    const path = `${userId()}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9.]/g, "_")}`;
-    const { error } = await sb.storage.from(cfg.STORAGE_BUCKET).upload(path, file);
-    if (error) { console.error(error); return { ok: false, error }; }
-    const { data } = sb.storage.from(cfg.STORAGE_BUCKET).getPublicUrl(path);
-    return { ok: true, url: data.publicUrl };
   }
 
-  async function addItem(item) {
-    const payload = { ...item, slug: slugify(item.title || item.slug || ""), user_id: userId() };
-    Object.keys(payload).forEach((k) => (payload[k] === "" || payload[k] === undefined) && delete payload[k]);
-    if (!sb || cfg.USE_MOCK_DATA) { console.log("[Archive:mock] insert item ->", payload); return { ok: true, mock: true, data: [payload] }; }
-    const { data, error } = await sb.from("items").insert([payload]).select();
-    if (error) { console.error(error); return { ok: false, error }; }
-    return { ok: true, data };
+  async function fetchMetadataDetails(source, mediaType, id) {
+    try {
+      const endpoint = `${cfg.FETCH_METADATA_ENDPOINT}?action=details&source=${encodeURIComponent(source)}&type=${encodeURIComponent(mediaType)}&id=${encodeURIComponent(id)}`;
+      const res = await fetch(endpoint);
+      return res.ok ? await res.json() : { result: null };
+    } catch (e) {
+      console.warn("[Archive] Metadata details failed:", e);
+      return { result: null };
+    }
   }
 
-  async function updateItem(id, patch) {
-    if (!sb || cfg.USE_MOCK_DATA) { console.log("[Archive:mock] update item ->", id, patch); return { ok: true, mock: true }; }
-    const { data, error } = await sb.from("items").update(patch).eq("id", id).select();
-    if (error) { console.error(error); return { ok: false, error }; }
-    return { ok: true, data };
+  async function fetchSeasonEpisodes(tmdbTvId, seasonNumber) {
+    try {
+      const endpoint = `${cfg.FETCH_METADATA_ENDPOINT}?action=season&id=${encodeURIComponent(tmdbTvId)}&season=${encodeURIComponent(seasonNumber)}`;
+      const res = await fetch(endpoint);
+      return res.ok ? await res.json() : { season: null };
+    } catch (e) {
+      console.warn("[Archive] Season episodes fetch failed:", e);
+      return { season: null };
+    }
+  }
+
+  // Compresses image File/Blob to WebP and uploads to Drive if connected
+  async function uploadPoster(file, { itemId = null, replaceDriveId = null, deleteOldCustom = false } = {}) {
+    if (!file) return { ok: false, error: "No file selected." };
+    try {
+      const webpBlob = window.ArchiveDrive
+        ? await window.ArchiveDrive.compressToWebP(file, 600, 0.82)
+        : file;
+
+      let fileId = null;
+      if (window.ArchiveDrive && window.ArchiveDrive.hasToken()) {
+        const filename = `${itemId || "poster"}-${Date.now()}.webp`;
+        const uploaded = await window.ArchiveDrive.uploadPoster(webpBlob, filename);
+        fileId = uploaded.fileId;
+        await window.ArchiveDrive.putCachedPosterBlob(fileId, webpBlob);
+        if (deleteOldCustom && replaceDriveId && !replaceDriveId.startsWith("local-")) {
+          window.ArchiveDrive.deletePoster(replaceDriveId).catch(() => {});
+        }
+      } else {
+        fileId = `local-${itemId || Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        if (window.ArchiveDrive) {
+          await window.ArchiveDrive.putCachedPosterBlob(fileId, webpBlob);
+        }
+        setSyncState("needs_reauth", "Poster saved locally — reconnect Drive to upload");
+      }
+
+      const objectUrl = URL.createObjectURL(webpBlob);
+      objectUrlCache.set(fileId, objectUrl);
+      return { ok: true, fileId, url: objectUrl, poster_drive_id: fileId, poster_custom: true };
+    } catch (err) {
+      if (err?.code === "NEEDS_REAUTH") setSyncState("needs_reauth", "Reconnect Drive");
+      console.warn("[Archive] Poster upload failed:", err);
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
+  async function uploadCustomPoster(itemId, file) {
+    const existing = await fetchItemById(itemId);
+    if (!existing) return { ok: false, error: "Item not found." };
+
+    const res = await uploadPoster(file, {
+      itemId,
+      replaceDriveId: existing.poster_drive_id,
+      deleteOldCustom: Boolean(existing.poster_custom && existing.poster_drive_id),
+    });
+    if (!res.ok) return res;
+
+    await updateItem(
+      itemId,
+      { poster_drive_id: res.fileId, poster_custom: true },
+      { historyAction: "edited", historyDetails: "Changed custom poster" }
+    );
+    return res;
+  }
+
+  async function addItem(rawItem) {
+    const existing = await readAllItems();
+    const baseSlug = slugify(rawItem.title || rawItem.slug || "") || makeId("item");
+    let uniqueSlug = baseSlug;
+    let counter = 2;
+    while (existing.some((i) => i.category === rawItem.category && i.slug === uniqueSlug)) {
+      uniqueSlug = `${baseSlug}-${counter++}`;
+    }
+
+    const now = new Date().toISOString();
+    const normalized = normalizeItem({
+      ...rawItem,
+      id: rawItem.id || makeId("item"),
+      slug: uniqueSlug,
+      created_at: rawItem.created_at || now,
+      added_at: rawItem.added_at || now,
+      updated_at: now,
+    });
+    clearDeleted(LS_DELETED_ITEMS_KEY, normalized.id);
+
+    const ok = await storePut(STORE_ITEMS, LS_ITEMS_KEY, normalized);
+    if (!ok) return { ok: false, error: "Local storage write failed." };
+
+    const statusLbl = window.ArchiveConfigHelpers.statusLabel(normalized.status);
+    await recordHistory(normalized, "added", `Added as ${statusLbl}`);
+
+    schedulePush();
+
+    // Archive remote API poster to Drive as compressed WebP in background
+    if (normalized.poster_url && !normalized.poster_drive_id && !normalized.poster_custom) {
+      setTimeout(() => {
+        archiveRemotePoster(normalized.id).catch(() => {});
+      }, 150);
+    }
+
+    // For TMDB TV items, enrich seasons automatically in background
+    if (normalized.media_type === "tv" && normalized.source === "tmdb" && normalized.external_id && !normalized.seasons.length) {
+      setTimeout(() => {
+        ensureTvSeasons(normalized.id).catch(() => {});
+      }, 150);
+    }
+
+    return { ok: true, data: [normalized] };
+  }
+
+  async function updateItem(id, patch, options = {}) {
+    const all = await readAllItems();
+    const existing = all.find((i) => i.id === id);
+    if (!existing) return { ok: false, error: "Item not found." };
+
+    const merged = normalizeItem({
+      ...existing,
+      ...patch,
+      id: existing.id,
+      slug: existing.slug,
+      created_at: existing.created_at,
+      added_at: existing.added_at,
+      updated_at: new Date().toISOString(),
+    });
+
+    const ok = await storePut(STORE_ITEMS, LS_ITEMS_KEY, merged);
+    if (!ok) return { ok: false, error: "Local storage update failed." };
+
+    // Automatic activity history logging based on diffs
+    if (options.historyAction) {
+      await recordHistory(merged, options.historyAction, options.historyDetails || "");
+    } else if (!options.silent) {
+      if (existing.status !== merged.status) {
+        const from = window.ArchiveConfigHelpers.statusLabel(existing.status);
+        const to = window.ArchiveConfigHelpers.statusLabel(merged.status);
+        await recordHistory(merged, "status_changed", `${from} → ${to}`);
+      }
+      if (existing.score !== merged.score && merged.score !== null) {
+        await recordHistory(merged, "rated", `Scored ${merged.score} / 10`);
+      }
+      if (existing.progress !== merged.progress) {
+        const unit = merged.unit_label ? ` ${merged.unit_label}` : "";
+        const total = merged.total_units ? ` / ${merged.total_units}` : "";
+        await recordHistory(merged, "progress_updated", `Progress ${merged.progress}${total}${unit}`);
+      }
+      if (existing.repeats !== merged.repeats && merged.repeats > existing.repeats) {
+        await recordHistory(merged, "repeated", `Repeat #${merged.repeats}`);
+      }
+      const metaFieldsChanged =
+        existing.title !== merged.title ||
+        existing.year !== merged.year ||
+        existing.overview !== merged.overview ||
+        existing.notes !== merged.notes ||
+        JSON.stringify(existing.genres) !== JSON.stringify(merged.genres) ||
+        JSON.stringify(existing.creators) !== JSON.stringify(merged.creators) ||
+        existing.release_date !== merged.release_date ||
+        existing.total_units !== merged.total_units;
+      if (metaFieldsChanged) {
+        await recordHistory(merged, "edited", "Updated metadata");
+      }
+    }
+
+    schedulePush();
+    return { ok: true, data: [merged] };
+  }
+
+  async function deleteItem(id) {
+    const existing = await fetchItemById(id);
+    if (existing?.poster_drive_id && window.ArchiveDrive && !existing.poster_drive_id.startsWith("local-")) {
+      window.ArchiveDrive.deletePoster(existing.poster_drive_id).catch(() => {});
+    }
+    markDeleted(LS_DELETED_ITEMS_KEY, id);
+    await storeDelete(STORE_ITEMS, LS_ITEMS_KEY, id);
+    schedulePush();
+    return { ok: true };
   }
 
   async function addLog(itemId, note, { log_date = null, episode_no = null, page_no = null } = {}) {
-    const payload = { item_id: itemId, note, user_id: userId() };
-    if (log_date) payload.log_date = log_date;
-    if (episode_no) payload.episode_no = episode_no;
-    if (page_no) payload.page_no = page_no;
-    if (!sb || cfg.USE_MOCK_DATA) { console.log("[Archive:mock] insert log ->", payload); return { ok: true, mock: true }; }
-    const { data, error } = await sb.from("item_logs").insert([payload]).select();
-    if (error) { console.error(error); return { ok: false, error }; }
-    return { ok: true, data };
+    const now = new Date().toISOString();
+    const payload = {
+      id: makeId("log"),
+      item_id: itemId,
+      note,
+      user_id: userId(),
+      log_date: log_date || now.slice(0, 10),
+      created_at: now,
+    };
+    if (episode_no) payload.episode_no = Number(episode_no);
+    if (page_no) payload.page_no = Number(page_no);
+
+    const ok = await storePut(STORE_LOGS, LS_LOGS_KEY, payload);
+    if (!ok) return { ok: false, error: "Local storage log write failed." };
+
+    const item = await fetchItemById(itemId);
+    if (item) {
+      const detail = episode_no ? `Note on EP ${episode_no}` : page_no ? `Note on PG ${page_no}` : "Added note";
+      await recordHistory(item, "edited", detail);
+      schedulePush();
+    }
+    return { ok: true, data: [payload] };
+  }
+
+  // ---------------- TV Seasons & Episodes tracking ----------------
+  async function ensureTvSeasons(itemId) {
+    const item = await fetchItemById(itemId);
+    if (!item || item.media_type !== "tv" || !item.external_id) return item?.seasons || [];
+
+    const source = item.source || "tmdb";
+    if (source !== "tmdb") return item.seasons || [];
+
+    const detailsRes = await fetchMetadataDetails("tmdb", "tv", item.external_id);
+    const details = detailsRes?.result;
+    if (!details || !Array.isArray(details.seasons)) return item.seasons || [];
+
+    const existingByNum = new Map((item.seasons || []).map((s) => [s.season_number, s]));
+    const mergedSeasons = details.seasons
+      .filter((s) => s.season_number >= 0)
+      .map((s) => {
+        const prev = existingByNum.get(s.season_number);
+        return {
+          season_number: s.season_number,
+          name: s.name || `Season ${s.season_number}`,
+          episode_count: s.episode_count ?? 0,
+          air_date: s.air_date || null,
+          poster_url: s.poster_url || null,
+          watched_episodes: prev?.watched_episodes || [],
+          episodes: prev?.episodes || [],
+        };
+      });
+
+    const totalUnits = details.total_units || mergedSeasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + (s.episode_count || 0), 0);
+
+    await updateItem(
+      itemId,
+      {
+        seasons: mergedSeasons,
+        total_units: totalUnits || item.total_units,
+        unit_label: "ep",
+        external_ids: { ...(item.external_ids || {}), ...(details.external_ids || {}) },
+        genres: item.genres.length ? item.genres : (details.genres || []),
+        creators: item.creators.length ? item.creators : (details.creators || []),
+        overview: item.overview || details.overview || "",
+      },
+      { silent: true }
+    );
+    return mergedSeasons;
+  }
+
+  async function loadSeasonEpisodes(itemId, seasonNumber) {
+    const item = await fetchItemById(itemId);
+    if (!item || !item.external_id) return [];
+    const targetNum = Number(seasonNumber);
+    const existing = (item.seasons || []).find((s) => s.season_number === targetNum);
+    if (existing && Array.isArray(existing.episodes) && existing.episodes.length) {
+      return existing.episodes;
+    }
+
+    const res = await fetchSeasonEpisodes(item.external_id, targetNum);
+    const seasonData = res?.season;
+    if (!seasonData || !Array.isArray(seasonData.episodes)) return [];
+
+    const nextSeasons = (item.seasons || []).map((s) => {
+      if (s.season_number !== targetNum) return s;
+      return {
+        ...s,
+        name: seasonData.name || s.name,
+        episode_count: seasonData.episode_count ?? seasonData.episodes.length,
+        air_date: seasonData.air_date || s.air_date,
+        episodes: seasonData.episodes,
+      };
+    });
+
+    await updateItem(itemId, { seasons: nextSeasons }, { silent: true });
+    return seasonData.episodes;
+  }
+
+  function recalcTvProgress(seasons) {
+    return (seasons || []).reduce((sum, s) => sum + (Array.isArray(s.watched_episodes) ? s.watched_episodes.length : 0), 0);
+  }
+
+  async function toggleEpisodeWatched(itemId, seasonNumber, episodeNumber) {
+    const item = await fetchItemById(itemId);
+    if (!item) return null;
+    const sNum = Number(seasonNumber);
+    const eNum = Number(episodeNumber);
+    let nowWatched = false;
+
+    const nextSeasons = (item.seasons || []).map((s) => {
+      if (s.season_number !== sNum) return s;
+      const set = new Set(s.watched_episodes || []);
+      if (set.has(eNum)) {
+        set.delete(eNum);
+        nowWatched = false;
+      } else {
+        set.add(eNum);
+        nowWatched = true;
+      }
+      return { ...s, watched_episodes: [...set].sort((a, b) => a - b) };
+    });
+
+    const totalWatched = recalcTvProgress(nextSeasons);
+    await updateItem(
+      itemId,
+      { seasons: nextSeasons, progress: totalWatched },
+      {
+        historyAction: "progress_updated",
+        historyDetails: `${nowWatched ? "Watched" : "Unwatched"} S${sNum}E${eNum} (${totalWatched} ep total)`,
+      }
+    );
+    return { seasons: nextSeasons, progress: totalWatched, watched: nowWatched };
+  }
+
+  async function markSeasonWatched(itemId, seasonNumber, watched = true) {
+    const item = await fetchItemById(itemId);
+    if (!item) return null;
+    const sNum = Number(seasonNumber);
+
+    const nextSeasons = (item.seasons || []).map((s) => {
+      if (s.season_number !== sNum) return s;
+      if (!watched) return { ...s, watched_episodes: [] };
+      const count = (s.episodes && s.episodes.length) ? s.episodes.length : (s.episode_count || 0);
+      const allNums = s.episodes && s.episodes.length
+        ? s.episodes.map((ep) => ep.episode_number)
+        : Array.from({ length: count }, (_, i) => i + 1);
+      return { ...s, watched_episodes: allNums };
+    });
+
+    const totalWatched = recalcTvProgress(nextSeasons);
+    await updateItem(
+      itemId,
+      { seasons: nextSeasons, progress: totalWatched },
+      {
+        historyAction: "progress_updated",
+        historyDetails: `${watched ? "Marked" : "Cleared"} Season ${sNum} (${totalWatched} ep total)`,
+      }
+    );
+    return { seasons: nextSeasons, progress: totalWatched };
+  }
+
+  // ---------------- Custom Lists CRUD ----------------
+  async function fetchLists() {
+    return readAllLists();
+  }
+
+  async function createList(name, description = "") {
+    const cleanName = String(name || "").trim();
+    if (!cleanName) return { ok: false, error: "List name required." };
+    const now = new Date().toISOString();
+    const list = {
+      id: makeId("list"),
+      name: cleanName,
+      description: String(description || "").trim(),
+      created_at: now,
+      updated_at: now,
+    };
+    clearDeleted(LS_DELETED_LISTS_KEY, list.id);
+    await storePut(STORE_LISTS, LS_LISTS_KEY, list);
+    schedulePush();
+    return { ok: true, data: list };
+  }
+
+  async function renameList(id, name, description = undefined) {
+    const lists = await readAllLists();
+    const existing = lists.find((l) => l.id === id);
+    if (!existing) return { ok: false, error: "List not found." };
+    const updated = {
+      ...existing,
+      name: String(name || existing.name).trim(),
+      description: description !== undefined ? String(description || "").trim() : existing.description,
+      updated_at: new Date().toISOString(),
+    };
+    await storePut(STORE_LISTS, LS_LISTS_KEY, updated);
+    schedulePush();
+    return { ok: true, data: updated };
+  }
+
+  async function deleteList(id) {
+    markDeleted(LS_DELETED_LISTS_KEY, id);
+    await storeDelete(STORE_LISTS, LS_LISTS_KEY, id);
+    // Remove deleted list ID from any item referencing it
+    const items = await readAllItems();
+    const affected = items.filter((i) => Array.isArray(i.list_ids) && i.list_ids.includes(id));
+    for (const item of affected) {
+      await updateItem(item.id, { list_ids: item.list_ids.filter((lid) => lid !== id) }, { silent: true });
+    }
+    schedulePush();
+    return { ok: true };
+  }
+
+  async function setItemLists(itemId, listIds) {
+    const cleanIds = Array.isArray(listIds) ? [...new Set(listIds.filter(Boolean))] : [];
+    return updateItem(itemId, { list_ids: cleanIds }, { historyAction: "edited", historyDetails: "Updated lists" });
   }
 
   async function search(query) {
     if (!query || query.trim().length < 2) return [];
-    if (!sb || cfg.USE_MOCK_DATA) {
-      const all = cats.flatMap((c) => mockItemsFor(c.slug));
-      return all.filter((i) => i.title.toLowerCase().includes(query.toLowerCase()));
-    }
-    const { data, error } = await sb.from("items").select("*").eq("user_id", userId()).ilike("title", `%${query}%`).limit(30);
-    if (error) { console.error(error); return []; }
-    return data;
+    const q = query.trim().toLowerCase();
+    const all = await readAllItems();
+    return all
+      .filter((i) =>
+        (i.title || "").toLowerCase().includes(q) ||
+        (i.original_title || "").toLowerCase().includes(q) ||
+        (i.creators || []).some((c) => c.toLowerCase().includes(q))
+      )
+      .slice(0, 30);
   }
 
-  return { fetchCounts, fetchItems, fetchChronological, fetchItemBySlug, fetchLogs, fetchMetadata, uploadPoster, addItem, updateItem, addLog, search };
+  return {
+    // CRUD
+    fetchCounts,
+    fetchItems,
+    fetchChronological,
+    fetchItemBySlug,
+    fetchItemById,
+    fetchLogs,
+    fetchHistory,
+    addItem,
+    updateItem,
+    deleteItem,
+    addLog,
+    search,
+    // Metadata
+    fetchMetadata,
+    fetchMetadataDetails,
+    fetchSeasonEpisodes,
+    // Posters
+    uploadPoster,
+    uploadCustomPoster,
+    resolvePosterUrl,
+    getPosterObjectUrlSync,
+    hydratePostersIn,
+    archiveRemotePoster,
+    // TV tracking
+    ensureTvSeasons,
+    loadSeasonEpisodes,
+    toggleEpisodeWatched,
+    markSeasonWatched,
+    // Custom lists
+    fetchLists,
+    createList,
+    renameList,
+    deleteList,
+    setItemLists,
+    // Drive sync
+    syncWithDrive,
+    pushNow,
+    reconnectDrive,
+    getSyncState,
+    onSyncStateChange,
+  };
 })();

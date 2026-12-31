@@ -3,9 +3,9 @@
 # ARCHIVE
 
 ![Status](https://img.shields.io/badge/STATUS-FUNCTIONAL-FFFF00?style=for-the-badge&labelColor=131313&color=FFFF00)
-![Auth](https://img.shields.io/badge/AUTH-EMAIL%20%2B%20PASSWORD-00FFFF?style=for-the-badge&labelColor=131313)
-![Backend](https://img.shields.io/badge/BACKEND-SUPABASE-FF00FF?style=for-the-badge&labelColor=131313)
-![AI](https://img.shields.io/badge/METADATA-GEMINI%203.5%20FLASH-ffffff?style=for-the-badge&labelColor=131313)
+![Auth](https://img.shields.io/badge/AUTH-FIREBASE%20GOOGLE-00FFFF?style=for-the-badge&labelColor=131313)
+![Storage](https://img.shields.io/badge/STORAGE-LOCAL%20%2F%20DRIVE%20READY-FF00FF?style=for-the-badge&labelColor=131313)
+![Metadata](https://img.shields.io/badge/METADATA-MULTI--PROVIDER-ffffff?style=for-the-badge&labelColor=131313)
 
 </div>
 
@@ -88,43 +88,35 @@ per-room count grid here anymore — that lives in the Library itself.
 
 ## Setup
 
-1. Supabase SQL editor → run `supabase/schema.sql` if you haven't already
-   (unchanged from last version — `items` + `item_logs`, RLS by `auth.uid()`).
-2. **Supabase → Storage → New bucket → name it `posters` → make it Public.**
-   This is new and needed for the upload fallback to persist properly
-   (without it, uploaded images still work but are embedded as base64 —
-   fine for testing, bloats the database for real use).
-3. `assets/js/config.js` already has your project's URL and anon key
-   filled in, and `USE_MOCK_DATA: false`.
-4. Supabase → Authentication → Providers → Email → on. Turn off "Confirm
-   email" if you want signup to log you in immediately, no email step.
-5. Vercel → project → Environment Variables → set `SUPABASE_URL`,
-   `SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `SEARCH_API_BASE`,
-   `SEARCH_API_KEY` (server-side only, for `/api/*`).
-6. Push. `vercel.json`'s catch-all handles the rest automatically.
+1. Create a Firebase project and enable **Google** under **Authentication → Sign-in method**.
+2. Copy your Web app config into `FIREBASE_CONFIG` in `assets/js/config.js`, and set `ALLOWED_OWNER_EMAIL` to your Google email address.
+3. Optional metadata keys (`TMDB_API_KEY`, `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`, `HARDCOVER_API_KEY`, `COMICVINE_API_KEY`, `BGG_API_TOKEN`) go into Vercel Environment Variables or `.env` — see `.env.example` and `SETUP.md`.
+4. AniList, MangaUpdates, and Open Library work out of the box with zero keys.
+5. Push. `vercel.json`'s catch-all handles the rest automatically.
 
 ## File map
 
 ```
 index.html      Feed — chronological stream
-library.html      Library — grid/room/item, all three, one router
-profile.html       Profile
-login.html          Email + password
+library.html    Library — grid/room/item, all three, one router
+profile.html    Profile
+login.html      Google Sign-In (Firebase Modular SDK v13.5.1)
 
 assets/js/
-  config.js          rooms, groups, archetypes — edit this one
-  auth.js             email+password + session gate
-  api.js                all reads/writes + poster upload
-  components.js         header, search overlay, add modal, log-add
+  config.js          Firebase config, owner lock, rooms, groups, archetypes
+  firebase-client.js Firebase app/auth init + GoogleAuthProvider (drive.file scope)
+  auth.js            Google Sign-In, owner lock, Drive OAuth token capture
+  api.js             Local IndexedDB/localStorage adapter + metadata router client
+  components.js      header, search overlay, add modal, log-add
   feed.js  library.js  profile.js
 
 assets/css/brutalist.css   curved cards, folder grid, grouped colors, animations
 
 api/
-  fetch-metadata.js   real per-category metadata APIs (TMDB/Jikan/Open Library/oEmbed/iTunes) + Gemini fallback
-  curate-feed.js        (currently unused — Feed is plain chronological now;
-                          left in place if you want AI ranking back later)
+  fetch-metadata.js  modular multi-provider router (search, details, season)
+  _lib/normalize.js  shared normalization schema helpers
+  _lib/providers/    tmdb, anilist, mangaupdates, openlibrary, hardcover, igdb, comicvine, bgg
+  curate-feed.js     placeholder until Step 2 Google Drive sync
 
-supabase/schema.sql   items + item_logs, RLS, slugs
-vercel.json             single catch-all for /library/*
+vercel.json          single catch-all for /library/*
 ```
