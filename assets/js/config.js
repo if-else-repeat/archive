@@ -30,18 +30,215 @@ window.ARCHIVE_CONFIG = {
 };
 
 // ============================================================
-// Archive Status Namology (Future / Present / Past)
-// Rename labels here anytime without changing stored status keys.
+// Plain-spoken status config (stored DB keys stay unchanged:
+// future, present, past, paused, dropped).
 // ============================================================
 window.ARCHIVE_STATUSES = [
-  { value: "future",  label: "Future",  short: "Future"  }, // Planning
-  { value: "present", label: "Present", short: "Present" }, // In Progress
-  { value: "past",    label: "Past",    short: "Past"    }, // Completed
+  { value: "future",  label: "Queued",  short: "Queued"  },
+  { value: "present", label: "Active",  short: "Active"  },
+  { value: "past",    label: "Done",    short: "Done"    },
   { value: "paused",  label: "Paused",  short: "Paused"  },
   { value: "dropped", label: "Dropped", short: "Dropped" },
 ];
 
-// Graceful mapping from legacy status keys to Future / Present / Past
+// Canonical media-type status definitions (allowed list + display labels)
+window.MEDIA_STATUS_CONFIG = {
+  movie: {
+    allowed: ["future", "past", "dropped"],
+    labels: {
+      future: "To Watch",
+      present: "Watching",
+      past: "Watched",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Watched",
+    startedLabel: "Started",
+    completedLabel: "Watched",
+    repeatLabel: "Rewatched / Repeated",
+  },
+  tv: {
+    allowed: ["future", "present", "past", "paused", "dropped"],
+    labels: {
+      future: "To Watch",
+      present: "Watching",
+      past: "Watched",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Watched",
+    startedLabel: "Started",
+    completedLabel: "Watched",
+    repeatLabel: "Rewatched / Repeated",
+  },
+  anime: {
+    allowed: ["future", "present", "past", "paused", "dropped"],
+    labels: {
+      future: "To Watch",
+      present: "Watching",
+      past: "Watched",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Watched",
+    startedLabel: "Started",
+    completedLabel: "Watched",
+    repeatLabel: "Rewatched / Repeated",
+  },
+  book: {
+    allowed: ["future", "present", "past", "paused", "dropped"],
+    labels: {
+      future: "To Read",
+      present: "Reading",
+      past: "Read",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Read",
+    startedLabel: "Started",
+    completedLabel: "Read",
+    repeatLabel: "Reread / Repeated",
+  },
+  manga: {
+    allowed: ["future", "present", "past", "paused", "dropped"],
+    labels: {
+      future: "To Read",
+      present: "Reading",
+      past: "Read",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Read",
+    startedLabel: "Started",
+    completedLabel: "Read",
+    repeatLabel: "Reread / Repeated",
+  },
+  comic: {
+    allowed: ["future", "present", "past", "paused", "dropped"],
+    labels: {
+      future: "To Read",
+      present: "Reading",
+      past: "Read",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Read",
+    startedLabel: "Started",
+    completedLabel: "Read",
+    repeatLabel: "Reread / Repeated",
+  },
+  game: {
+    allowed: ["future", "present", "past", "paused", "dropped"],
+    labels: {
+      future: "To Play",
+      present: "Playing",
+      past: "Played",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Played",
+    startedLabel: "Started",
+    completedLabel: "Played",
+    repeatLabel: "Replayed / Repeated",
+  },
+  boardgame: {
+    allowed: ["future", "present", "past", "paused", "dropped"],
+    labels: {
+      future: "To Play",
+      present: "Playing",
+      past: "Played",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Played",
+    startedLabel: "Started",
+    completedLabel: "Played",
+    repeatLabel: "Replayed / Repeated",
+  },
+  youtube: {
+    allowed: ["future", "past"],
+    labels: {
+      future: "Later",
+      present: "Watching",
+      past: "Watched",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Watched",
+    startedLabel: "Started",
+    completedLabel: "Watched",
+    repeatLabel: "Rewatched / Repeated",
+  },
+  listen: {
+    allowed: ["future", "present", "past", "paused", "dropped"],
+    labels: {
+      future: "To Listen",
+      present: "Listening",
+      past: "Listened",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Listened",
+    startedLabel: "Started",
+    completedLabel: "Listened",
+    repeatLabel: "Repeated",
+  },
+  read_link: {
+    allowed: ["future", "past"],
+    labels: {
+      future: "To Read",
+      present: "Reading",
+      past: "Read",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Read",
+    startedLabel: "Started",
+    completedLabel: "Read",
+    repeatLabel: "Reread / Repeated",
+  },
+  default: {
+    allowed: ["future", "present", "past", "paused", "dropped"],
+    labels: {
+      future: "Queued",
+      present: "Active",
+      past: "Done",
+      paused: "Paused",
+      dropped: "Dropped",
+    },
+    completedVerb: "Finished",
+    startedLabel: "Started",
+    completedLabel: "Finished",
+    repeatLabel: "Repeated",
+  },
+};
+
+const MEDIA_TYPE_ALIAS = {
+  movies: "movie",
+  movie: "movie",
+  "tv-shows": "tv",
+  tv: "tv",
+  anime: "anime",
+  books: "book",
+  book: "book",
+  manga: "manga",
+  comics: "comic",
+  comic: "comic",
+  games: "game",
+  game: "game",
+  boardgames: "boardgame",
+  "board-games": "boardgame",
+  boardgame: "boardgame",
+  youtube: "youtube",
+  video: "youtube",
+  music: "listen",
+  podcasts: "listen",
+  articles: "read_link",
+  "research-papers": "read_link",
+  magazines: "read_link",
+};
+
+// Graceful mapping from legacy status keys to canonical DB keys
 window.ARCHIVE_LEGACY_STATUS_MAP = {
   plan_to_watch: "future",
   want_to_read: "future",
@@ -72,136 +269,113 @@ window.ARCHIVE_LEGACY_STATUS_MAP = {
   paused: "paused",
 };
 
-// ============================================================
-// Groups — rooms cluster visually by color. This is the "color
-// code everything from basics" system: every room in a group is
-// the exact same color, so the Library reads as clusters, not 18
-// random tiles.
-// ============================================================
-window.ARCHIVE_GROUPS = {
-  watch:  { label: "Watch",  color: "#FF4D3D" },  // movies, tv, anime, youtube
-  read:   { label: "Read",   color: "#2FB8E0" },  // books, manga, articles, research, magazines
-  play:   { label: "Play",   color: "#8FE02F" },  // games
-  listen: { label: "Listen", color: "#C24DFF" },  // music, podcasts
-  write:  { label: "Write",  color: "#FFC93D" },  // journal, quotes, ideas
-  life:   { label: "Life",   color: "#2FE0A8" },  // people, projects, collections
+function resolveMediaStatusKey(mediaTypeOrSlug) {
+  if (!mediaTypeOrSlug) return "default";
+  const key = String(mediaTypeOrSlug).trim().toLowerCase();
+  if (MEDIA_TYPE_ALIAS[key]) return MEDIA_TYPE_ALIAS[key];
+  if (window.MEDIA_STATUS_CONFIG[key]) return key;
+  return "default";
+}
+
+window.getAllowedStatuses = function getAllowedStatuses(mediaTypeOrSlug) {
+  const cfgKey = resolveMediaStatusKey(mediaTypeOrSlug);
+  const cfg = window.MEDIA_STATUS_CONFIG[cfgKey] || window.MEDIA_STATUS_CONFIG.default;
+  return cfg.allowed.map((value) => ({ value, label: cfg.labels[value] || value }));
+};
+
+window.getStatusLabel = function getStatusLabel(mediaTypeOrSlug, status) {
+  const normalized = window.ArchiveConfigHelpers
+    ? window.ArchiveConfigHelpers.normalizeStatus(status)
+    : (window.ARCHIVE_LEGACY_STATUS_MAP[String(status || "").trim().toLowerCase()] || "future");
+  const cfgKey = resolveMediaStatusKey(mediaTypeOrSlug);
+  const cfg = window.MEDIA_STATUS_CONFIG[cfgKey] || window.MEDIA_STATUS_CONFIG.default;
+  return cfg.labels[normalized] || window.MEDIA_STATUS_CONFIG.default.labels[normalized] || normalized;
 };
 
 // ============================================================
-// Archetypes — every room is one of these shapes. Drives the
-// Add form fields AND the room-detail grid layout.
+// Groups: rooms cluster visually by color.
+// ============================================================
+window.ARCHIVE_GROUPS = {
+  watch:  { label: "Watch",  color: "#FF4D3D" },
+  read:   { label: "Read",   color: "#2FB8E0" },
+  play:   { label: "Play",   color: "#8FE02F" },
+  listen: { label: "Listen", color: "#C24DFF" },
+  write:  { label: "Write",  color: "#FFC93D" },
+  life:   { label: "Life",   color: "#2FE0A8" },
+};
+
+// ============================================================
+// Archetypes: drives Add/Edit modal fields and room grid layout.
 // gridStyle: "poster" (3-per-row vertical) | "horizontal" (2-per-row) | "info" (text cards)
 // ============================================================
 window.ARCHIVE_ARCHETYPES = {
   watch_once: {
-    statuses: [
-      { value: "future",  label: "Future" },
-      { value: "present", label: "Present" },
-      { value: "past",    label: "Past" },
-      { value: "paused",  label: "Paused" },
-      { value: "dropped", label: "Dropped" },
-    ],
-    dateField: (status) => (status === "future" ? { key: "started_at", label: "Started" } : { key: "completed_at", label: "Completed" }),
+    statuses: window.getAllowedStatuses("movie"),
+    dateField: (status) => (status === "future" ? { key: "started_at", label: "Started" } : { key: "completed_at", label: "Watched" }),
     fetchable: true, gridStyle: "poster",
     unitLabel: "min",
     log: { enabled: true, label: "Thoughts" },
   },
   watch_series: {
-    statuses: [
-      { value: "future",  label: "Future" },
-      { value: "present", label: "Present" },
-      { value: "past",    label: "Past" },
-      { value: "paused",  label: "Paused" },
-      { value: "dropped", label: "Dropped" },
-    ],
+    statuses: window.getAllowedStatuses("tv"),
     dateField: () => ({ key: "started_at", label: "Started" }),
     fetchable: true, gridStyle: "poster",
     unitLabel: "ep",
     log: { enabled: true, label: "Episode Thoughts", perEpisode: true },
   },
   read: {
-    statuses: [
-      { value: "future",  label: "Future" },
-      { value: "present", label: "Present" },
-      { value: "past",    label: "Past" },
-      { value: "paused",  label: "Paused" },
-      { value: "dropped", label: "Dropped" },
-    ],
+    statuses: window.getAllowedStatuses("book"),
     dateField: () => ({ key: "started_at", label: "Started" }),
     fetchable: true, gridStyle: "poster",
     unitLabel: "pages",
     log: { enabled: true, label: "Notes", perPage: true },
   },
   play: {
-    statuses: [
-      { value: "future",  label: "Future" },
-      { value: "present", label: "Present" },
-      { value: "past",    label: "Past" },
-      { value: "paused",  label: "Paused" },
-      { value: "dropped", label: "Dropped" },
-    ],
+    statuses: window.getAllowedStatuses("game"),
     dateField: () => ({ key: "started_at", label: "Started" }),
     fetchable: true, gridStyle: "poster",
     unitLabel: "hrs",
     log: { enabled: true, label: "Thoughts" },
   },
   listen: {
-    statuses: [
-      { value: "future",  label: "Future" },
-      { value: "present", label: "Present" },
-      { value: "past",    label: "Past" },
-      { value: "paused",  label: "Paused" },
-      { value: "dropped", label: "Dropped" },
-    ],
+    statuses: window.getAllowedStatuses("listen"),
     dateField: () => ({ key: "started_at", label: "Started" }),
     fetchable: true, gridStyle: "poster",
     unitLabel: "ep",
     log: { enabled: true, label: "Thoughts", perEpisode: true },
   },
   link_watch: {
-    statuses: [
-      { value: "future", label: "Future" },
-      { value: "past",   label: "Past" },
-    ],
-    dateField: () => ({ key: "completed_at", label: "Completed" }),
+    statuses: window.getAllowedStatuses("youtube"),
+    dateField: () => ({ key: "completed_at", label: "Watched" }),
     fetchable: true, fetchByUrl: true, gridStyle: "horizontal",
     log: { enabled: true, label: "Thoughts" },
   },
   link_read: {
-    statuses: [
-      { value: "future", label: "Future" },
-      { value: "past",   label: "Past" },
-    ],
-    dateField: () => ({ key: "completed_at", label: "Completed" }),
+    statuses: window.getAllowedStatuses("read_link"),
+    dateField: () => ({ key: "completed_at", label: "Read" }),
     fetchable: true, fetchByUrl: true, gridStyle: "poster",
     log: { enabled: true, label: "Highlights / Notes" },
   },
   entity: {
-    statuses: [{ value: "past", label: "Past" }],
+    statuses: [{ value: "past", label: "Done" }],
     dateField: () => null,
     fetchable: false, gridStyle: "info",
     log: { enabled: true, label: "Notes" },
   },
   text: {
-    statuses: [{ value: "past", label: "Past" }],
+    statuses: [{ value: "past", label: "Done" }],
     dateField: () => null,
     fetchable: false, gridStyle: "info",
     log: { enabled: false },
   },
   project: {
-    statuses: [
-      { value: "future",  label: "Future" },
-      { value: "present", label: "Present" },
-      { value: "past",    label: "Past" },
-      { value: "paused",  label: "Paused" },
-      { value: "dropped", label: "Dropped" },
-    ],
+    statuses: window.getAllowedStatuses("default"),
     dateField: () => ({ key: "started_at", label: "Started" }),
     fetchable: false, gridStyle: "info",
     log: { enabled: true, label: "Log" },
   },
   collection: {
-    statuses: [{ value: "past", label: "Past" }],
+    statuses: [{ value: "past", label: "Done" }],
     dateField: () => null,
     fetchable: false, gridStyle: "info",
     log: { enabled: false },
@@ -248,10 +422,21 @@ window.ArchiveConfigHelpers = {
     const key = raw.trim().toLowerCase();
     return window.ARCHIVE_LEGACY_STATUS_MAP[key] || "future";
   },
-  statusLabel(raw) {
-    const key = this.normalizeStatus(raw);
-    const found = (window.ARCHIVE_STATUSES || []).find((s) => s.value === key);
-    return found ? found.label : key;
+  mediaStatusConfig(mediaTypeOrSlug) {
+    const cfgKey = resolveMediaStatusKey(mediaTypeOrSlug);
+    return window.MEDIA_STATUS_CONFIG[cfgKey] || window.MEDIA_STATUS_CONFIG.default;
+  },
+  getAllowedStatuses(mediaTypeOrSlug) {
+    return window.getAllowedStatuses(mediaTypeOrSlug);
+  },
+  getStatusLabel(mediaTypeOrSlug, status) {
+    return window.getStatusLabel(mediaTypeOrSlug, status);
+  },
+  statusLabel(raw, mediaTypeOrSlug = null) {
+    return window.getStatusLabel(mediaTypeOrSlug, raw);
+  },
+  completedVerb(mediaTypeOrSlug) {
+    return this.mediaStatusConfig(mediaTypeOrSlug).completedVerb || "Finished";
   },
   groupColor(groupKey) {
     return (window.ARCHIVE_GROUPS[groupKey] || {}).color || "#FFFFFF";

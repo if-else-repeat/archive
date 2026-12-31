@@ -5,9 +5,13 @@
 // ============================================================
 
 window.ArchiveUI = (function () {
-  const { categoryFor, groupColor, statusLabel, normalizeStatus } = window.ArchiveConfigHelpers;
+  const { categoryFor, groupColor, normalizeStatus, mediaStatusConfig } = window.ArchiveConfigHelpers;
 
   const FOLDER_LOGO_SVG = `<svg viewBox="0 0 24 24" fill="none"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" fill="#0e0e0e"/></svg>`;
+
+  let headerCtx = { page: "", category: null, showFilter: false, addPreset: "" };
+  let filterToggleHandler = null;
+  let activeFilterCount = 0;
 
   function esc(str) {
     return String(str ?? "")
@@ -18,20 +22,84 @@ window.ArchiveUI = (function () {
   }
 
   // ---------------- header ----------------
-  function headerHTML(page) {
+  function headerHTML(page, ctx = {}) {
+    const cat = ctx.category || null;
+    const showFilter = Boolean(ctx.showFilter);
+    const addPreset = ctx.addPreset !== undefined ? String(ctx.addPreset || "") : (cat ? cat.slug : "");
+    const catColor = cat ? groupColor(cat.group) : "";
+    const catTitleHTML = cat
+      ? `<a href="/library/${esc(cat.slug)}" class="header-cat-title" title="${esc(cat.label)}">
+          <span class="material-symbols-outlined" style="color:${catColor}">${esc(cat.icon)}</span>
+          <span class="header-cat-label">${esc(cat.label)}</span>
+        </a>`
+      : "";
+    const filterBtnHTML = showFilter
+      ? `<button type="button" id="header-filter-btn" class="icon-btn ${activeFilterCount > 0 ? "filter-active" : ""}" aria-label="Filter" aria-expanded="false">
+          <span class="material-symbols-outlined">tune</span>
+          ${activeFilterCount > 0 ? `<span class="filter-count-badge">${activeFilterCount}</span>` : ""}
+        </button>`
+      : "";
+
     return `
-    <header class="archive-header bg-surface-container-low border-b-3 border-surface-variant sticky top-0 z-50">
-      <div class="max-w-7xl mx-auto flex items-center justify-between gap-2">
-        <a href="/" aria-label="Home" class="logo-btn">${FOLDER_LOGO_SVG}</a>
-        <div class="flex-grow"></div>
-        <div class="flex items-center gap-2">
-          <button type="button" class="icon-btn js-open-add" data-preset="" aria-label="Add"><span class="material-symbols-outlined">add</span></button>
-          <button id="open-search-btn" aria-label="Search" class="icon-btn"><span class="material-symbols-outlined">search</span></button>
+    <header class="archive-header bg-surface-container-low sticky top-0 z-50">
+      <div class="max-w-7xl mx-auto header-inner">
+        <div class="header-left">
+          <a href="/" aria-label="Home" class="logo-btn">${FOLDER_LOGO_SVG}</a>
+          ${catTitleHTML}
+        </div>
+        <div class="header-actions">
+          ${filterBtnHTML}
+          <button type="button" id="header-add-btn" class="icon-btn js-open-add" data-preset="${esc(addPreset)}" aria-label="Add"><span class="material-symbols-outlined">add</span></button>
+          <button type="button" id="open-search-btn" aria-label="Search" class="icon-btn"><span class="material-symbols-outlined">search</span></button>
           <a href="/library" aria-label="Library" class="icon-btn ${page === "library" ? "active" : ""}"><span class="material-symbols-outlined">local_library</span></a>
           <a href="/profile" aria-label="Profile" class="icon-btn ${page === "profile" ? "active" : ""}"><span class="material-symbols-outlined">person</span></a>
         </div>
       </div>
     </header>`;
+  }
+
+  function setHeaderContext({ category = null, showFilter = false, addPreset = "" } = {}) {
+    headerCtx = { ...headerCtx, category, showFilter, addPreset };
+    const headerRoot = document.getElementById("archive-header");
+    if (!headerRoot) return;
+    headerRoot.innerHTML = headerHTML(headerCtx.page, headerCtx);
+    wireSearchOverlay();
+    wireAddButtons();
+    wireFilterButton();
+  }
+
+  function setFilterButtonState(count = 0, isOpen = false) {
+    activeFilterCount = Math.max(0, Number(count) || 0);
+    const btn = document.getElementById("header-filter-btn");
+    if (!btn) return;
+    btn.classList.toggle("filter-active", activeFilterCount > 0 || isOpen);
+    btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    const existingBadge = btn.querySelector(".filter-count-badge");
+    if (activeFilterCount > 0) {
+      if (existingBadge) {
+        existingBadge.textContent = String(activeFilterCount);
+      } else {
+        const badge = document.createElement("span");
+        badge.className = "filter-count-badge";
+        badge.textContent = String(activeFilterCount);
+        btn.appendChild(badge);
+      }
+    } else if (existingBadge) {
+      existingBadge.remove();
+    }
+  }
+
+  function setFilterToggleHandler(fn) {
+    filterToggleHandler = typeof fn === "function" ? fn : null;
+  }
+
+  function wireFilterButton() {
+    const btn = document.getElementById("header-filter-btn");
+    if (!btn) return;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (filterToggleHandler) filterToggleHandler();
+    });
   }
 
   function searchOverlayHTML() {
@@ -40,11 +108,22 @@ window.ArchiveUI = (function () {
       <div class="max-w-2xl w-full mx-auto pt-4">
         <div class="flex items-center gap-3 mb-4">
           <input id="search-input" class="search-overlay-input" placeholder="Query archive..." type="text"/>
-          <button id="close-search-btn" class="icon-btn shrink-0"><span class="material-symbols-outlined">close</span></button>
+          <button id="close-search-btn" class="icon-btn shrink-0" aria-label="Close search"><span class="material-symbols-outlined">close</span></button>
         </div>
         <div id="search-results" class="flex flex-col gap-2"></div>
       </div>
     </div>`;
+  }
+
+  function closeSearchOverlay() {
+    const overlay = document.getElementById("search-overlay");
+    const results = document.getElementById("search-results");
+    const input = document.getElementById("search-input");
+    if (!overlay || overlay.classList.contains("hidden")) return;
+    overlay.classList.add("hidden");
+    overlay.classList.remove("flex");
+    if (results) results.innerHTML = "";
+    if (input) input.value = "";
   }
 
   function wireSearchOverlay() {
@@ -53,36 +132,47 @@ window.ArchiveUI = (function () {
     const overlay = document.getElementById("search-overlay");
     const input = document.getElementById("search-input");
     const results = document.getElementById("search-results");
-    if (!openBtn) return;
+    if (!openBtn || !overlay || !input || !results) return;
     openBtn.addEventListener("click", () => {
-      overlay.classList.remove("hidden"); overlay.classList.add("flex");
+      overlay.classList.remove("hidden");
+      overlay.classList.add("flex");
       setTimeout(() => input.focus(), 50);
     });
-    closeBtn.addEventListener("click", () => { overlay.classList.add("hidden"); overlay.classList.remove("flex"); results.innerHTML = ""; input.value = ""; });
-    let t;
-    input.addEventListener("input", () => {
-      clearTimeout(t);
-      t = setTimeout(async () => {
-        const q = input.value.trim();
-        if (q.length < 2) { results.innerHTML = ""; return; }
-        const hits = await window.ArchiveAPI.search(q);
-        results.innerHTML = hits.length
-          ? hits.map((h) => `
-            <a href="/library/${h.category}/${h.slug || ""}" class="curved-card p-3 flex items-center justify-between">
-              <span class="font-body-md text-primary text-sm">${esc(h.title)}</span>
-              <span class="font-meta-mono text-[10px] text-surface-variant uppercase">${esc(statusLabel(h.status))} · ${esc(h.category.replace("-", " "))}</span>
-            </a>`).join("")
-          : `<div class="curved-card p-4 font-meta-mono text-[11px] text-surface-variant text-center">NO MATCHES</div>`;
-      }, 250);
-    });
+    if (closeBtn && !closeBtn.dataset.wired) {
+      closeBtn.dataset.wired = "1";
+      closeBtn.addEventListener("click", closeSearchOverlay);
+    }
+    if (!input.dataset.wired) {
+      input.dataset.wired = "1";
+      let t;
+      input.addEventListener("input", () => {
+        clearTimeout(t);
+        t = setTimeout(async () => {
+          const q = input.value.trim();
+          if (q.length < 2) { results.innerHTML = ""; return; }
+          const hits = await window.ArchiveAPI.search(q);
+          results.innerHTML = hits.length
+            ? hits.map((h) => `
+              <a href="/library/${esc(h.category)}/${esc(h.slug || "")}" class="curved-card p-3 flex items-center justify-between gap-2">
+                <span class="font-body-md text-primary text-sm truncate">${esc(h.title)}</span>
+                <span class="font-meta-mono text-[10px] text-surface-variant uppercase shrink-0">${esc(window.getStatusLabel(h.media_type || h.category, h.status))} / ${esc(String(h.category || "").replace("-", " "))}</span>
+              </a>`).join("")
+            : `<div class="curved-card p-4 font-meta-mono text-[11px] text-surface-variant text-center">NO MATCHES</div>`;
+        }, 250);
+      });
+    }
   }
 
   // ---------------- contextual add/edit buttons ----------------
   function addButtonHTML(presetCategory) {
-    return `<button class="brut-btn-sm primary js-open-add inline-flex items-center gap-1" data-preset="${presetCategory || ""}" aria-label="Add"><span class="material-symbols-outlined text-base">add</span> ADD</button>`;
+    return `<button class="brut-btn-sm primary js-open-add inline-flex items-center gap-1" data-preset="${esc(presetCategory || "")}" aria-label="Add"><span class="material-symbols-outlined text-base">add</span> ADD</button>`;
   }
   function wireAddButtons() {
-    document.querySelectorAll(".js-open-add").forEach((btn) => btn.addEventListener("click", () => openAddModal(btn.dataset.preset || null)));
+    document.querySelectorAll(".js-open-add").forEach((btn) => {
+      if (btn.dataset.addWired === "1") return;
+      btn.dataset.addWired = "1";
+      btn.addEventListener("click", () => openAddModal(btn.dataset.preset || null));
+    });
   }
 
   function editButtonHTML() {
@@ -134,24 +224,33 @@ window.ArchiveUI = (function () {
   }
 
   function statusButtonsHTML(arch) {
-    const statuses = arch?.statuses?.length ? arch.statuses : window.ARCHIVE_STATUSES;
-    if (statuses.length <= 1) {
-      state.status = statuses[0].value;
+    const mediaKey = state.category || state.media_type;
+    const statuses = window.getAllowedStatuses(mediaKey);
+    const currentNorm = normalizeStatus(state.status);
+    if (arch?.statuses?.length <= 1 && statuses.length <= 1) {
+      state.status = arch.statuses[0].value;
       return "";
     }
+    const isRestricted = mediaKey === "movies" || mediaKey === "movie" || mediaKey === "youtube" || mediaKey === "video";
+    const legacyMismatch = currentNorm && !statuses.some((s) => s.value === currentNorm);
+    const showRemoveBtn = Boolean(state.editingId) && isRestricted;
+
     return `
     <div class="mb-4">
-      <label class="field-label">Status</label>
-      <div class="grid grid-cols-3 gap-2">
-        ${statuses.map((s) => `<button type="button" class="status-pill js-status ${normalizeStatus(state.status) === s.value ? "active" : ""}" data-status="${s.value}">${esc(s.label)}</button>`).join("")}
+      <label class="field-label">Status${legacyMismatch ? ` (Currently: ${esc(window.getStatusLabel(mediaKey, currentNorm))})` : ""}</label>
+      <div class="grid ${statuses.length === 2 ? "grid-cols-2" : "grid-cols-3"} gap-2">
+        ${statuses.map((s) => `<button type="button" class="status-pill js-status ${currentNorm === s.value ? "active" : ""}" data-status="${s.value}">${esc(s.label)}</button>`).join("")}
       </div>
+      ${showRemoveBtn ? `<button type="button" id="status-remove-btn" class="status-pill status-pill-remove w-full mt-2">Remove / Not in list</button>` : ""}
     </div>`;
   }
 
   function dynamicFieldsHTML() {
     const arch = window.ARCHIVE_ARCHETYPES[state.archetypeKey];
+    const mCfg = mediaStatusConfig(state.category || state.media_type);
     const isEditing = Boolean(state.editingId);
     const isCustom = Boolean(state.isCustomMode);
+    const showCatSelector = !isEditing && (isCustom || state.allowCategorySelect);
     const toggleBtn = document.getElementById("toggle-custom-entry");
     if (toggleBtn) {
       if (isEditing || !arch?.fetchable) {
@@ -164,11 +263,11 @@ window.ArchiveUI = (function () {
 
     let html = "";
 
-    // Category selector in Custom Manual Entry mode
-    if (!isEditing && isCustom) {
+    // Category selector in Custom Manual Entry mode or general Add flow (Home / All Library)
+    if (showCatSelector) {
       html += `
       <div class="mb-4">
-        <label class="field-label">Media Type / Room</label>
+        <label class="field-label">Media Type</label>
         <select id="add-category-select" class="field-input text-sm">
           ${window.ARCHIVE_CATEGORIES.map((c) => `<option value="${c.slug}" ${c.slug === state.category ? "selected" : ""}>${esc(c.label)}</option>`).join("")}
         </select>
@@ -195,7 +294,7 @@ window.ArchiveUI = (function () {
 
     html += statusButtonsHTML(arch);
 
-    // Full Yamtrack fields when editing OR in Custom Manual Entry mode
+    // Full fields when editing OR in Custom Manual Entry mode
     if (isEditing || isCustom) {
       html += `
       <div class="grid grid-cols-2 gap-3 mb-3">
@@ -210,8 +309,8 @@ window.ArchiveUI = (function () {
       </div>
       <div class="grid grid-cols-3 gap-3 mb-3">
         <div>
-          <label class="field-label">Score (0–10)</label>
-          <input id="edit-score" type="number" min="0" max="10" step="0.5" class="field-input text-sm" placeholder="—" value="${state.score ?? ""}"/>
+          <label class="field-label">Score (0-10)</label>
+          <input id="edit-score" type="number" min="0" max="10" step="0.5" class="field-input text-sm" placeholder="-" value="${state.score ?? ""}"/>
         </div>
         <div>
           <label class="field-label">Progress</label>
@@ -219,7 +318,7 @@ window.ArchiveUI = (function () {
         </div>
         <div>
           <label class="field-label">Total Units</label>
-          <input id="edit-total-units" type="number" min="0" class="field-input text-sm" placeholder="—" value="${state.total_units ?? ""}"/>
+          <input id="edit-total-units" type="number" min="0" class="field-input text-sm" placeholder="-" value="${state.total_units ?? ""}"/>
         </div>
       </div>
       <div class="grid grid-cols-3 gap-3 mb-3">
@@ -228,11 +327,11 @@ window.ArchiveUI = (function () {
           <input id="edit-repeats" type="number" min="0" class="field-input text-sm" value="${state.repeats ?? 0}"/>
         </div>
         <div>
-          <label class="field-label">Started</label>
+          <label class="field-label">${esc(mCfg.startedLabel || "Started")}</label>
           <input id="edit-started-at" type="date" class="field-input text-sm" value="${esc(state.started_at || "")}"/>
         </div>
         <div>
-          <label class="field-label">Completed</label>
+          <label class="field-label">${esc(mCfg.completedLabel || "Finished")}</label>
           <input id="edit-completed-at" type="date" class="field-input text-sm" value="${esc(state.completed_at || "")}"/>
         </div>
       </div>
@@ -310,6 +409,10 @@ window.ArchiveUI = (function () {
         state.category = nextCat.slug;
         state.archetypeKey = nextCat.archetype;
         state.media_type = nextCat.mediaType || nextCat.slug;
+        const allowed = window.getAllowedStatuses(nextCat.slug);
+        if (allowed.length && !allowed.some((s) => s.value === normalizeStatus(state.status))) {
+          state.status = allowed[0].value;
+        }
         document.getElementById("add-category-badge").innerHTML = categoryBadgeHTML(nextCat);
         dynamicFieldsHTML();
       }
@@ -461,6 +564,23 @@ window.ArchiveUI = (function () {
       dynamicFieldsHTML();
     }));
 
+    document.getElementById("status-remove-btn")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      if (!state.editingId) return;
+      if (!btn.dataset.armed) {
+        btn.dataset.armed = "1";
+        btn.textContent = "Confirm Remove?";
+        return;
+      }
+      await window.ArchiveAPI.deleteItem(state.editingId);
+      closeAddModal();
+      if (window.location.pathname.startsWith("/library/") && window.location.pathname.split("/").filter(Boolean).length >= 3) {
+        window.location.href = `/library/${state.category}`;
+      } else if (window.onArchiveItemAdded) {
+        window.onArchiveItemAdded();
+      }
+    });
+
     document.querySelectorAll(".js-list-toggle").forEach((btn) => btn.addEventListener("click", () => {
       const lid = btn.dataset.listId;
       const set = new Set(state.list_ids || []);
@@ -482,8 +602,9 @@ window.ArchiveUI = (function () {
   async function openAddModal(presetCategorySlug) {
     cachedLists = await window.ArchiveAPI.fetchLists();
     const modal = document.getElementById("add-modal");
-    const cat = categoryFor(presetCategorySlug) || window.ARCHIVE_CATEGORIES[0];
-    document.getElementById("add-modal-title").textContent = "Add to Archive";
+    const presetCat = categoryFor(presetCategorySlug);
+    const cat = presetCat || window.ARCHIVE_CATEGORIES[0];
+    document.getElementById("add-modal-title").textContent = presetCat ? `Add ${cat.label}` : "Add to Archive";
     document.getElementById("add-submit").textContent = "Keep it";
     document.getElementById("add-delete-btn").classList.add("hidden");
     document.getElementById("add-category-badge").innerHTML = categoryBadgeHTML(cat);
@@ -491,6 +612,7 @@ window.ArchiveUI = (function () {
       category: cat.slug,
       archetypeKey: cat.archetype,
       media_type: cat.mediaType || cat.slug,
+      allowCategorySelect: !presetCat,
       aspect_hint: "",
       source_url: "",
       status: "future",
@@ -718,12 +840,35 @@ window.ArchiveUI = (function () {
     });
   }
 
-  function mount(page) {
-    document.getElementById("archive-header").innerHTML = headerHTML(page);
+  function mount(page, ctx = {}) {
+    headerCtx = {
+      page,
+      category: ctx.category || null,
+      showFilter: Boolean(ctx.showFilter),
+      addPreset: ctx.addPreset !== undefined ? String(ctx.addPreset || "") : (ctx.category ? ctx.category.slug : ""),
+    };
+    document.getElementById("archive-header").innerHTML = headerHTML(page, headerCtx);
     document.getElementById("archive-modal-root").innerHTML = modalShellHTML() + searchOverlayHTML();
     wireSearchOverlay();
     wireModal();
     wireAddButtons();
+    wireFilterButton();
+
+    if (!document.documentElement.dataset.archiveEscWired) {
+      document.documentElement.dataset.archiveEscWired = "1";
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+        const modal = document.getElementById("add-modal");
+        if (modal && !modal.classList.contains("hidden")) {
+          closeAddModal();
+          return;
+        }
+        const search = document.getElementById("search-overlay");
+        if (search && !search.classList.contains("hidden")) {
+          closeSearchOverlay();
+        }
+      });
+    }
   }
 
   function showToast(message, durationMs = 3800) {
@@ -740,7 +885,8 @@ window.ArchiveUI = (function () {
   }
 
   return {
-    mount, addButtonHTML, wireAddButtons, openAddModal,
+    mount, setHeaderContext, setFilterButtonState, setFilterToggleHandler,
+    addButtonHTML, wireAddButtons, openAddModal,
     editButtonHTML, wireEditButton, openEditModal,
     posterEditButtonHTML, wirePosterEdit,
     addLogButtonHTML, wireAddLogButton,

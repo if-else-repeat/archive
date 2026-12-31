@@ -47,6 +47,8 @@ window.ArchiveAPI = (function () {
     boardgames: "boardgame",
     "board-games": "boardgame",
     boardgame: "boardgame",
+    youtube: "video",
+    video: "video",
   };
 
   function makeId(prefix = "id") {
@@ -165,6 +167,10 @@ window.ArchiveAPI = (function () {
       repeats: parseIntOrNull(raw.repeats) ?? 0,
       started_at: raw.started_at || null,
       completed_at: raw.completed_at || raw.finished_at || null,
+      last_watched_at: raw.last_watched_at || null,
+      watched_dates: Array.isArray(raw.watched_dates)
+        ? [...new Set(raw.watched_dates.map((d) => String(d || "").trim()).filter(Boolean))]
+        : [],
       notes: raw.notes ?? raw.note ?? "",
       list_ids: Array.isArray(raw.list_ids) ? [...new Set(raw.list_ids.filter(Boolean))] : [],
       seasons,
@@ -1021,7 +1027,7 @@ window.ArchiveAPI = (function () {
     const ok = await storePut(STORE_ITEMS, LS_ITEMS_KEY, normalized);
     if (!ok) return { ok: false, error: "Local storage write failed." };
 
-    const statusLbl = window.ArchiveConfigHelpers.statusLabel(normalized.status);
+    const statusLbl = window.ArchiveConfigHelpers.statusLabel(normalized.status, normalized.media_type || normalized.category);
     await recordHistory(normalized, "added", `Added as ${statusLbl}`);
 
     schedulePush();
@@ -1066,8 +1072,9 @@ window.ArchiveAPI = (function () {
       await recordHistory(merged, options.historyAction, options.historyDetails || "");
     } else if (!options.silent) {
       if (existing.status !== merged.status) {
-        const from = window.ArchiveConfigHelpers.statusLabel(existing.status);
-        const to = window.ArchiveConfigHelpers.statusLabel(merged.status);
+        const mediaKey = merged.media_type || merged.category;
+        const from = window.ArchiveConfigHelpers.statusLabel(existing.status, mediaKey);
+        const to = window.ArchiveConfigHelpers.statusLabel(merged.status, mediaKey);
         await recordHistory(merged, "status_changed", `${from} → ${to}`);
       }
       if (existing.score !== merged.score && merged.score !== null) {

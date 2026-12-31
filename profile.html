@@ -41,18 +41,18 @@
     <button id="sign-out-btn" class="icon-btn shrink-0" aria-label="Sign out"><span class="material-symbols-outlined">logout</span></button>
   </div>
 
-  <!-- 2. Compact Library Counts (Future / Present / Past) -->
+  <!-- 2. Compact Library Counts -->
   <div class="grid grid-cols-3 gap-3 mb-5">
     <div class="curved-card p-4">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Future</div>
+      <div id="stat-future-label" class="font-meta-mono text-[10px] text-surface-variant uppercase">Queued</div>
       <div id="stat-future" class="font-headline-md text-primary text-2xl mt-1">0</div>
     </div>
     <div class="curved-card p-4">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Present</div>
+      <div id="stat-present-label" class="font-meta-mono text-[10px] text-surface-variant uppercase">Active</div>
       <div id="stat-present" class="font-headline-md text-primary text-2xl mt-1">0</div>
     </div>
     <div class="curved-card p-4">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Past</div>
+      <div id="stat-past-label" class="font-meta-mono text-[10px] text-surface-variant uppercase">Done</div>
       <div id="stat-past" class="font-headline-md text-primary text-2xl mt-1">0</div>
     </div>
   </div>

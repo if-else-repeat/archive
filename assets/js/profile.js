@@ -1,6 +1,6 @@
 // ============================================================
 // ARCHIVE: Profile
-// Minimal user header, Future/Present/Past totals, Simkl sync,
+// Minimal user header, library totals, Simkl sync,
 // platform/file importers, and JSON/CSV exports.
 // ============================================================
 
@@ -17,6 +17,13 @@ async function renderProfile() {
     else if (st === "present") present += 1;
     else if (st === "past") past += 1;
   }
+
+  const futureLblEl = document.getElementById("stat-future-label");
+  const presentLblEl = document.getElementById("stat-present-label");
+  const pastLblEl = document.getElementById("stat-past-label");
+  if (futureLblEl) futureLblEl.textContent = window.getStatusLabel("default", "future");
+  if (presentLblEl) presentLblEl.textContent = window.getStatusLabel("default", "present");
+  if (pastLblEl) pastLblEl.textContent = window.getStatusLabel("default", "past");
 
   const futureEl = document.getElementById("stat-future");
   const presentEl = document.getElementById("stat-present");
