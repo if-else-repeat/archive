@@ -17,59 +17,21 @@ window.ArchiveUI = (function () {
       .replace(/"/g, "&quot;");
   }
 
-  function syncLabelFor(state) {
-    switch (state) {
-      case "synced": return "Synced";
-      case "syncing": return "Syncing";
-      case "needs_reauth": return "Reconnect Drive";
-      default: return "Offline";
-    }
-  }
-
   // ---------------- header ----------------
   function headerHTML(page) {
     return `
     <header class="archive-header bg-surface-container-low border-b-3 border-surface-variant sticky top-0 z-50">
       <div class="max-w-7xl mx-auto flex items-center justify-between gap-2">
-        <a href="/" aria-label="Archive home" class="logo-btn">${FOLDER_LOGO_SVG}</a>
+        <a href="/" aria-label="Home" class="logo-btn">${FOLDER_LOGO_SVG}</a>
         <div class="flex-grow"></div>
         <div class="flex items-center gap-2">
-          <button id="header-sync-badge" type="button" class="sync-badge state-offline" title="Google Drive sync status">
-            <span class="sync-dot"></span><span id="header-sync-text">Offline</span>
-          </button>
+          <button type="button" class="icon-btn js-open-add" data-preset="" aria-label="Add"><span class="material-symbols-outlined">add</span></button>
           <button id="open-search-btn" aria-label="Search" class="icon-btn"><span class="material-symbols-outlined">search</span></button>
           <a href="/library" aria-label="Library" class="icon-btn ${page === "library" ? "active" : ""}"><span class="material-symbols-outlined">local_library</span></a>
           <a href="/profile" aria-label="Profile" class="icon-btn ${page === "profile" ? "active" : ""}"><span class="material-symbols-outlined">person</span></a>
         </div>
       </div>
     </header>`;
-  }
-
-  let syncUnsub = null;
-  function wireSyncBadge() {
-    const btn = document.getElementById("header-sync-badge");
-    const txt = document.getElementById("header-sync-text");
-    if (!btn || !txt || !window.ArchiveAPI?.onSyncStateChange) return;
-
-    if (syncUnsub) syncUnsub();
-    syncUnsub = window.ArchiveAPI.onSyncStateChange((info) => {
-      btn.className = `sync-badge state-${info.state}`;
-      txt.textContent = syncLabelFor(info.state);
-      btn.title = info.message || syncLabelFor(info.state);
-    });
-
-    btn.addEventListener("click", async () => {
-      const current = window.ArchiveAPI.getSyncState();
-      if (current.state === "needs_reauth") {
-        txt.textContent = "Connecting";
-        const res = await window.ArchiveAPI.reconnectDrive();
-        if (!res.ok && !res.redirecting) {
-          btn.title = res.error || "Reconnect failed";
-        }
-      } else {
-        await window.ArchiveAPI.syncWithDrive();
-      }
-    });
   }
 
   function searchOverlayHTML() {
@@ -759,7 +721,6 @@ window.ArchiveUI = (function () {
   function mount(page) {
     document.getElementById("archive-header").innerHTML = headerHTML(page);
     document.getElementById("archive-modal-root").innerHTML = modalShellHTML() + searchOverlayHTML();
-    wireSyncBadge();
     wireSearchOverlay();
     wireModal();
     wireAddButtons();

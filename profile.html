@@ -17,7 +17,7 @@
   if (document.fonts) { document.fonts.ready.then(function(){ document.documentElement.classList.add("fonts-ready"); }); }
   else { document.documentElement.classList.add("fonts-ready"); }
 </script>
-<title>Archive — Profile</title>
+<title>Archive / Profile</title>
 <script defer src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400..800&family=Fira+Sans:ital,wght@0,400;0,700;1,400&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet"/>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
@@ -32,56 +32,35 @@
 
 <main class="max-w-md mx-auto p-4 md:p-8 pt-6">
 
-  <div class="curved-card p-6 flex items-center gap-4 mb-6">
-    <div class="w-14 h-14 rounded-2xl bg-brut-yellow border-3 border-black flex items-center justify-center font-headline-md text-2xl text-black" id="profile-initial">—</div>
-    <div class="min-w-0">
-      <div class="font-body-md text-primary text-sm truncate" id="profile-email">—</div>
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mt-1">Archivist</div>
+  <!-- 1. Minimal User Header + Sign Out -->
+  <div class="curved-card p-5 flex items-center justify-between gap-3 mb-5">
+    <div class="flex items-center gap-3 min-w-0">
+      <div class="w-12 h-12 rounded-2xl bg-brut-yellow border-3 border-black flex items-center justify-center font-headline-md text-xl text-black shrink-0" id="profile-initial"></div>
+      <div class="font-body-md text-primary text-sm truncate" id="profile-email"></div>
     </div>
+    <button id="sign-out-btn" class="icon-btn shrink-0" aria-label="Sign out"><span class="material-symbols-outlined">logout</span></button>
   </div>
 
-  <div class="grid grid-cols-2 gap-3 mb-6">
+  <!-- 2. Compact Library Counts (Future / Present / Past) -->
+  <div class="grid grid-cols-3 gap-3 mb-5">
     <div class="curved-card p-4">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Total Kept</div>
-      <div id="stat-total" class="font-headline-md text-primary text-2xl mt-1">0</div>
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Future</div>
+      <div id="stat-future" class="font-headline-md text-primary text-2xl mt-1">0</div>
     </div>
     <div class="curved-card p-4">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Rooms Active</div>
-      <div id="stat-active" class="font-headline-md text-primary text-2xl mt-1">0</div>
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Present</div>
+      <div id="stat-present" class="font-headline-md text-primary text-2xl mt-1">0</div>
+    </div>
+    <div class="curved-card p-4">
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Past</div>
+      <div id="stat-past" class="font-headline-md text-primary text-2xl mt-1">0</div>
     </div>
   </div>
 
-  <div class="curved-card p-5 mb-6" id="drive-sync-card">
-    <div class="flex items-center justify-between gap-3">
-      <div class="min-w-0">
-        <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Google Drive Vault</div>
-        <div id="profile-sync-status" class="font-body-md text-primary text-sm mt-1">Checking...</div>
-        <div id="profile-sync-time" class="font-meta-mono text-[10px] text-surface-variant mt-1"></div>
-      </div>
-      <button id="profile-sync-btn" class="sync-badge shrink-0">Sync Now</button>
-    </div>
-  </div>
+  <!-- 3. Integrations & Data -->
+  <div class="curved-card p-5" id="integrations-card">
+    <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-3">Integrations &amp; Data</div>
 
-  <div class="curved-card p-5 mb-6">
-    <div class="flex items-center justify-between mb-3">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">Custom Lists</div>
-    </div>
-    <div id="profile-lists-root" class="flex flex-col gap-2 mb-3"></div>
-    <form id="profile-new-list-form" class="flex gap-2">
-      <input id="profile-new-list-input" class="field-input text-sm" placeholder="New list name..." type="text"/>
-      <button type="submit" class="sync-badge shrink-0">Add</button>
-    </form>
-  </div>
-
-  <div class="curved-card p-5 mb-6">
-    <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-3">Recent Activity</div>
-    <div id="profile-history-root"></div>
-  </div>
-
-  <div class="curved-card p-5 mb-6" id="integrations-card">
-    <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-3">Integrations · Import &amp; Export</div>
-
-    <!-- Simkl PKCE Connect & Two-Way Sync -->
     <div class="mb-3">
       <div class="flex items-center justify-between gap-2 mb-2">
         <div>
@@ -92,13 +71,13 @@
       </div>
       <div id="simkl-controls" class="hidden flex-col gap-2">
         <div class="flex flex-wrap gap-2">
-          <button id="simkl-pull-btn" type="button" class="brut-btn-sm primary">Pull → Archive</button>
-          <button id="simkl-push-btn" type="button" class="brut-btn-sm">Push → Simkl</button>
+          <button id="simkl-pull-btn" type="button" class="brut-btn-sm primary">Pull</button>
+          <button id="simkl-push-btn" type="button" class="brut-btn-sm">Push</button>
           <button id="simkl-disconnect-btn" type="button" class="brut-btn-sm danger">Disconnect</button>
         </div>
         <label class="inline-flex items-center gap-2 font-meta-mono text-[10px] text-surface-variant uppercase cursor-pointer mt-1">
           <input id="simkl-autosync-toggle" type="checkbox" style="accent-color:#FFFF00;width:14px;height:14px;"/>
-          Auto-sync on app load (hourly)
+          Auto-sync
         </label>
       </div>
       <div id="simkl-msg" class="font-meta-mono text-[10px] text-brut-cyan mt-2 hidden"></div>
@@ -106,19 +85,18 @@
 
     <div class="integ-divider"></div>
 
-    <!-- Online Platform Importers -->
     <div class="mb-3">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">Import From Platform</div>
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">Platform Import</div>
       <div class="flex flex-col gap-2">
         <select id="platform-source-select" class="field-input text-sm">
-          <option value="anilist">AniList (Anime &amp; Manga — Zero Key)</option>
-          <option value="kitsu">Kitsu (Anime &amp; Manga — Zero Key)</option>
-          <option value="mal">MyAnimeList (Requires MAL_CLIENT_ID)</option>
-          <option value="trakt">Trakt (Requires TRAKT_CLIENT_ID)</option>
-          <option value="steam">Steam (Requires STEAM_API_KEY)</option>
+          <option value="anilist">AniList</option>
+          <option value="kitsu">Kitsu</option>
+          <option value="mal">MyAnimeList</option>
+          <option value="trakt">Trakt</option>
+          <option value="steam">Steam</option>
         </select>
         <div class="flex gap-2">
-          <input id="platform-username-input" class="field-input text-sm" placeholder="Username (or 64-bit Steam ID)" type="text"/>
+          <input id="platform-username-input" class="field-input text-sm" placeholder="Username or Steam ID" type="text"/>
           <button id="platform-fetch-btn" type="button" class="brut-btn-sm primary shrink-0">Fetch</button>
         </div>
       </div>
@@ -126,45 +104,43 @@
 
     <div class="integ-divider"></div>
 
-    <!-- File Importers (CSV / Trakt ZIP / Archive JSON Backup) -->
     <div class="mb-3">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">Import From File (CSV / ZIP / JSON)</div>
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">File Import</div>
       <div class="flex flex-col gap-2">
         <select id="file-format-select" class="field-input text-sm">
-          <option value="auto">Auto-detect format</option>
+          <option value="auto">Auto-detect</option>
           <option value="goodreads">Goodreads CSV</option>
-          <option value="netflix">Netflix Viewing History CSV</option>
-          <option value="imdb">IMDb CSV (ratings / watchlist)</option>
+          <option value="netflix">Netflix CSV</option>
+          <option value="imdb">IMDb CSV</option>
           <option value="letterboxd">Letterboxd CSV</option>
-          <option value="hltb">HowLongToBeat (HLTB) CSV</option>
+          <option value="hltb">HLTB CSV</option>
           <option value="yamtrack">Yamtrack CSV</option>
-          <option value="trakt-zip">Trakt ZIP Export</option>
-          <option value="archive-json">Archive JSON Backup</option>
+          <option value="trakt-zip">Trakt ZIP</option>
+          <option value="archive-json">Archive JSON</option>
         </select>
         <label for="import-file-input" class="upload-btn text-center">
           <span class="material-symbols-outlined text-base">upload_file</span>
-          <span id="import-file-label">Choose .csv, .zip, or .json file</span>
+          <span id="import-file-label">Choose file</span>
         </label>
         <input id="import-file-input" type="file" accept=".csv,.zip,.json,text/csv,application/json,application/zip" class="hidden"/>
       </div>
     </div>
 
-    <!-- Preview, Merge Mode & Live Progress Bar -->
     <div id="import-preview-box" class="hidden border-2 border-surface-variant bg-background p-3 mb-3">
       <div id="import-preview-summary" class="font-meta-mono text-[10px] text-brut-yellow uppercase mb-2"></div>
       <div id="import-merge-options" class="flex flex-col gap-2 mb-3">
         <select id="import-merge-mode" class="field-input text-sm">
-          <option value="smart">Smart Merge (Default — keep highest progress)</option>
-          <option value="skip">Skip Existing (New items only)</option>
-          <option value="overwrite">Overwrite Existing (Keep custom posters)</option>
+          <option value="smart">Smart Merge</option>
+          <option value="skip">Skip Existing</option>
+          <option value="overwrite">Overwrite Existing</option>
         </select>
         <label id="import-resolve-wrap" class="inline-flex items-center gap-2 font-meta-mono text-[10px] text-surface-variant uppercase cursor-pointer">
           <input id="import-resolve-toggle" type="checkbox" checked style="accent-color:#FFFF00;width:14px;height:14px;"/>
-          Enrich missing posters &amp; metadata via API
+          Resolve metadata
         </label>
       </div>
       <div class="flex gap-2">
-        <button id="import-confirm-btn" type="button" class="brut-btn-sm primary flex-grow">Confirm Import</button>
+        <button id="import-confirm-btn" type="button" class="brut-btn-sm primary flex-grow">Import</button>
         <button id="import-cancel-btn" type="button" class="brut-btn-sm danger">Cancel</button>
       </div>
     </div>
@@ -183,19 +159,13 @@
 
     <div class="integ-divider"></div>
 
-    <!-- Exports -->
     <div>
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">Export Vault</div>
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">Export</div>
       <div class="grid grid-cols-2 gap-2">
-        <button id="export-json-btn" type="button" class="brut-btn-sm">Export JSON Backup</button>
-        <button id="export-csv-btn" type="button" class="brut-btn-sm">Export Yamtrack CSV</button>
+        <button id="export-json-btn" type="button" class="brut-btn-sm">JSON Backup</button>
+        <button id="export-csv-btn" type="button" class="brut-btn-sm">Yamtrack CSV</button>
       </div>
     </div>
-  </div>
-
-  <div class="curved-card p-5 flex items-center justify-between">
-    <span class="font-body-md text-primary text-sm">Sign out</span>
-    <button id="sign-out-btn" class="icon-btn"><span class="material-symbols-outlined">logout</span></button>
   </div>
 
 </main>

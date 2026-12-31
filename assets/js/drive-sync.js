@@ -30,7 +30,7 @@ window.ArchiveDrive = (function () {
   function requireToken() {
     const token = getToken();
     if (!token) {
-      throw makeError("NEEDS_REAUTH", "Google Drive session expired. Reconnect Drive to sync.", 401);
+      throw makeError("NEEDS_REAUTH", "Drive token unavailable", 401);
     }
     return token;
   }
@@ -74,7 +74,7 @@ window.ArchiveDrive = (function () {
 
     if (res.status === 401) {
       window.ArchiveAuth?.clearDriveToken?.();
-      throw makeError("NEEDS_REAUTH", "Google Drive token expired. Reconnect Drive to sync.", 401);
+      throw makeError("NEEDS_REAUTH", "Drive token expired", 401);
     }
     return res;
   }

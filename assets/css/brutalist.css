@@ -220,19 +220,7 @@ body::before {
 *:focus-visible{ outline:2px solid #FFFF00; outline-offset:2px; }
 @media (prefers-reduced-motion:reduce){ *{ animation:none!important; transition:none!important; scroll-behavior:auto!important; } }
 
-/* ===== Step 2: Brutalist Drive Sync, Episodes, Lists & History ===== */
-.sync-badge{
-  font-family:'Space Mono',monospace; font-size:10px; font-weight:700; letter-spacing:.05em; text-transform:uppercase;
-  border:2px solid #000; background:#201f1f; color:#e5e2e1; padding:7px 11px; cursor:pointer;
-  display:inline-flex; align-items:center; gap:6px; white-space:nowrap;
-}
-.sync-badge:hover{ border-color:#FFFF00; color:#FFFF00; }
-.sync-badge.state-synced{ background:#b7f700; color:#141f00; }
-.sync-badge.state-syncing{ background:#00FFFF; color:#002022; }
-.sync-badge.state-needs_reauth{ background:#FFFF00; color:#000; }
-.sync-badge.state-offline{ background:#353534; color:#e5e2e1; }
-.sync-dot{ width:7px; height:7px; display:inline-block; background:currentColor; }
-
+/* ===== Brutalist Episodes, Lists & Chips ===== */
 .brut-btn-sm{
   font-family:'Space Mono',monospace; font-size:10px; font-weight:700; letter-spacing:.05em; text-transform:uppercase;
   border:2px solid #000; background:#201f1f; color:#e5e2e1; padding:6px 10px; cursor:pointer;
@@ -263,14 +251,6 @@ body::before {
   display:inline-flex; align-items:center; gap:6px;
 }
 .list-chip.active{ background:#FFFF00; color:#000; border-color:#000; font-weight:700; }
-
-.history-row{ border-left:3px solid #353534; padding-left:10px; margin-bottom:10px; }
-.history-row.action-added{ border-left-color:#b7f700; }
-.history-row.action-status_changed{ border-left-color:#FFFF00; }
-.history-row.action-progress_updated{ border-left-color:#00FFFF; }
-.history-row.action-rated{ border-left-color:#FF00FF; }
-.history-row.action-repeated{ border-left-color:#FFC93D; }
-.history-row.action-edited{ border-left-color:#8c9479; }
 
 .metric-chip{
   font-family:'Space Mono',monospace; font-size:10px; text-transform:uppercase; letter-spacing:.04em;

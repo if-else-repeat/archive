@@ -1,97 +1,31 @@
 // ============================================================
-// ARCHIVE — Profile
-// Who you are, Drive sync controls, Simkl connect/sync,
-// platform/file importers, exports, custom lists, activity.
+// ARCHIVE: Profile
+// Minimal user header, Future/Present/Past totals, Simkl sync,
+// platform/file importers, and JSON/CSV exports.
 // ============================================================
 
 async function renderProfile() {
-  const [counts, lists, history] = await Promise.all([
-    window.ArchiveAPI.fetchCounts(),
-    window.ArchiveAPI.fetchLists(),
-    window.ArchiveAPI.fetchHistory(null, 25),
-  ]);
+  const items = await window.ArchiveAPI.fetchAllItems();
+  const { normalizeStatus } = window.ArchiveConfigHelpers;
 
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  const activeRooms = Object.values(counts).filter((c) => c > 0).length;
-  document.getElementById("stat-total").textContent = total;
-  document.getElementById("stat-active").textContent = activeRooms;
+  let future = 0;
+  let present = 0;
+  let past = 0;
+  for (const item of items) {
+    const st = normalizeStatus(item.status);
+    if (st === "future") future += 1;
+    else if (st === "present") present += 1;
+    else if (st === "past") past += 1;
+  }
+
+  const futureEl = document.getElementById("stat-future");
+  const presentEl = document.getElementById("stat-present");
+  const pastEl = document.getElementById("stat-past");
+  if (futureEl) futureEl.textContent = future;
+  if (presentEl) presentEl.textContent = present;
+  if (pastEl) pastEl.textContent = past;
 
   renderSimklState();
-
-  // Custom Lists manager
-  const listsRoot = document.getElementById("profile-lists-root");
-  if (listsRoot) {
-    listsRoot.innerHTML = lists.length
-      ? lists.map((l) => `
-          <div class="flex items-center justify-between gap-2 border-2 border-surface-variant p-2">
-            <span class="font-body-md text-primary text-sm truncate">${ArchiveUI.esc(l.name)}</span>
-            <div class="flex gap-1 shrink-0">
-              <button class="brut-btn-sm js-prof-rename-list" data-id="${ArchiveUI.esc(l.id)}" data-name="${ArchiveUI.esc(l.name)}">Rename</button>
-              <button class="brut-btn-sm danger js-prof-delete-list" data-id="${ArchiveUI.esc(l.id)}">Del</button>
-            </div>
-          </div>`).join("")
-      : `<div class="font-meta-mono text-[10px] text-surface-variant uppercase">No custom lists yet</div>`;
-
-    listsRoot.querySelectorAll(".js-prof-rename-list").forEach((btn) => btn.addEventListener("click", async () => {
-      const next = window.prompt("Rename list:", btn.dataset.name || "");
-      if (next && next.trim()) {
-        await window.ArchiveAPI.renameList(btn.dataset.id, next.trim());
-        renderProfile();
-      }
-    }));
-    listsRoot.querySelectorAll(".js-prof-delete-list").forEach((btn) => btn.addEventListener("click", async () => {
-      await window.ArchiveAPI.deleteList(btn.dataset.id);
-      renderProfile();
-    }));
-  }
-
-  // Recent Activity timeline
-  const historyRoot = document.getElementById("profile-history-root");
-  if (historyRoot) {
-    historyRoot.innerHTML = history.length
-      ? history.map((h) => {
-          const when = new Date(h.timestamp).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-          const act = String(h.action || "event").replace(/_/g, " ");
-          return `
-            <div class="history-row action-${ArchiveUI.esc(h.action || "")}">
-              <div class="font-meta-mono text-[10px] text-surface-variant uppercase">${ArchiveUI.esc(act)} · ${when}</div>
-              <div class="font-body-md text-primary text-sm">${ArchiveUI.esc(h.item_title || "Untitled")}${h.details ? ` — <span class="text-surface-variant">${ArchiveUI.esc(h.details)}</span>` : ""}</div>
-            </div>`;
-        }).join("")
-      : `<div class="font-meta-mono text-[10px] text-surface-variant uppercase">No activity logged yet</div>`;
-  }
-}
-
-function wireSyncCard() {
-  const statusEl = document.getElementById("profile-sync-status");
-  const timeEl = document.getElementById("profile-sync-time");
-  const btn = document.getElementById("profile-sync-btn");
-  if (!statusEl || !btn) return;
-
-  window.ArchiveAPI.onSyncStateChange((info) => {
-    const labelMap = {
-      synced: "Synced with Archive_Data/database.json",
-      syncing: "Syncing with Google Drive...",
-      needs_reauth: "Drive token expired — reconnect to sync",
-      offline: "Offline — changes saved locally",
-    };
-    statusEl.textContent = info.message || labelMap[info.state] || info.state;
-    timeEl.textContent = info.lastSyncedAt
-      ? `Last synced: ${new Date(info.lastSyncedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}${info.dirty ? " · pending changes" : ""}`
-      : (info.dirty ? "Pending local changes" : "Not synced yet");
-
-    btn.className = `sync-badge state-${info.state} shrink-0`;
-    btn.textContent = info.state === "needs_reauth" ? "Reconnect Drive" : info.state === "syncing" ? "Syncing..." : "Sync Now";
-  });
-
-  btn.addEventListener("click", async () => {
-    const current = window.ArchiveAPI.getSyncState();
-    if (current.state === "needs_reauth") {
-      await window.ArchiveAPI.reconnectDrive();
-    } else {
-      await window.ArchiveAPI.syncWithDrive();
-    }
-  });
 }
 
 // ---------------- Simkl Hash Capture & Controls ----------------
@@ -107,7 +41,6 @@ function captureSimklHash() {
 
   if (!err && !token) return;
 
-  // Clear hash immediately so tokens never stay in browser URL history
   try {
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
   } catch {
@@ -122,7 +55,7 @@ function captureSimklHash() {
   };
 
   if (err) {
-    showSimklMsg(`ERROR — ${err}`);
+    showSimklMsg(`ERROR: ${err}`);
     return;
   }
 
@@ -135,7 +68,7 @@ function captureSimklHash() {
       last_sync_at: null,
       auto_sync_on_open: true,
     });
-    showSimklMsg(`CONNECTED AS ${user.toUpperCase()} — SYNCED TO DRIVE VAULT`);
+    showSimklMsg(`CONNECTED AS ${user.toUpperCase()}`);
   }
 }
 
@@ -148,10 +81,7 @@ function renderSimklState() {
   if (!statusEl || !connectBtn || !controls) return;
 
   if (simkl?.access_token) {
-    const last = simkl.last_sync_at
-      ? ` · LAST SYNC ${new Date(simkl.last_sync_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
-      : "";
-    statusEl.textContent = `CONNECTED: ${simkl.username || "SIMKL USER"}${last}`;
+    statusEl.textContent = simkl.username || "Connected";
     connectBtn.textContent = "Reconnect";
     controls.classList.remove("hidden");
     controls.classList.add("flex");
@@ -192,9 +122,9 @@ function wireIntegrations() {
     });
     hideProgress();
     if (!res.ok) {
-      showSimklMsg(`ERROR — ${res.error || "Simkl pull failed."}`);
+      showSimklMsg(`ERROR: ${res.error || "Simkl pull failed."}`);
     } else if (res.up_to_date) {
-      showSimklMsg("SIMKL UP TO DATE — NO NEW CHANGES.");
+      showSimklMsg("UP TO DATE.");
     } else {
       showSimklMsg(res.summary || "SIMKL PULL COMPLETE.");
     }
@@ -202,12 +132,12 @@ function wireIntegrations() {
   });
 
   document.getElementById("simkl-push-btn")?.addEventListener("click", async () => {
-    showSimklMsg("PUSHING ARCHIVE → SIMKL...");
+    showSimklMsg("PUSHING TO SIMKL...");
     const res = await window.ArchiveImporter.pushSimkl();
     if (!res.ok) {
-      showSimklMsg(`ERROR — ${res.error || "Simkl push failed."}`);
+      showSimklMsg(`ERROR: ${res.error || "Simkl push failed."}`);
     } else {
-      showSimklMsg(`PUSHED ${res.pushed_list || 0} LIST & ${res.pushed_history || 0} HISTORY ITEMS TO SIMKL.`);
+      showSimklMsg(`PUSHED ${res.pushed_list || 0} ITEMS.`);
     }
     renderProfile();
   });
@@ -223,7 +153,7 @@ function wireIntegrations() {
   const progressFill = document.getElementById("import-progress-fill");
   const feedbackEl = document.getElementById("import-feedback");
 
-  let pendingImport = null; // { type: 'items' | 'backup', items, backupObj, sourceLabel }
+  let pendingImport = null;
   let abortImportFn = null;
 
   function showFeedback(text) {
@@ -237,7 +167,7 @@ function wireIntegrations() {
     progressBox.classList.remove("hidden");
     const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 20;
     progressFill.style.width = `${pct}%`;
-    progressLabel.textContent = label || `Processed ${done} / ${total} items...`;
+    progressLabel.textContent = label || `Processed ${done} / ${total}`;
   }
 
   function hideProgress() {
@@ -250,14 +180,14 @@ function wireIntegrations() {
     if (!pendingImport) return;
     if (pendingImport.type === "backup") {
       const b = pendingImport.backupObj;
-      previewSummary.textContent = `Archive Backup: ${(b.items || []).length} items, ${(b.lists || []).length} lists, ${(b.history || []).length} history events`;
+      previewSummary.textContent = `BACKUP: ${(b.items || []).length} items, ${(b.lists || []).length} lists`;
       resolveWrap?.classList.add("hidden");
       return;
     }
     resolveWrap?.classList.remove("hidden");
     const mode = mergeModeSelect?.value || "smart";
     const preview = await window.ArchiveImporter.previewImport(pendingImport.items, mode);
-    previewSummary.textContent = `${pendingImport.sourceLabel} — ${preview.summary}`;
+    previewSummary.textContent = `${pendingImport.sourceLabel}: ${preview.summary}`;
   }
 
   mergeModeSelect?.addEventListener("change", refreshPreviewSummary);
@@ -265,7 +195,7 @@ function wireIntegrations() {
   document.getElementById("import-cancel-btn")?.addEventListener("click", () => {
     pendingImport = null;
     previewBox?.classList.add("hidden");
-    showFeedback("IMPORT CANCELLED.");
+    showFeedback("CANCELLED.");
   });
 
   document.getElementById("import-abort-btn")?.addEventListener("click", () => {
@@ -281,17 +211,17 @@ function wireIntegrations() {
     pendingImport = null;
 
     if (job.type === "backup") {
-      showProgress(1, 1, "Restoring Archive backup...");
+      showProgress(1, 1, "Restoring backup...");
       const res = await window.ArchiveAPI.restoreDatabaseBackup(job.backupObj, mode === "overwrite" ? "overwrite" : "smart");
       hideProgress();
-      showFeedback(res.ok ? `RESTORED ${res.counts.items} ITEMS & ${res.counts.lists} LISTS.` : `ERROR — ${res.error}`);
+      showFeedback(res.ok ? `RESTORED ${res.counts.items} ITEMS.` : `ERROR: ${res.error}`);
       renderProfile();
       return;
     }
 
     let cancelled = false;
     abortImportFn = () => { cancelled = true; };
-    showProgress(0, job.items.length, `Starting import (${job.items.length} items)...`);
+    showProgress(0, job.items.length, `Importing ${job.items.length} items...`);
 
     const res = await window.ArchiveImporter.runImport({
       incomingItems: job.items,
@@ -304,9 +234,9 @@ function wireIntegrations() {
     hideProgress();
 
     if (res.cancelled) {
-      showFeedback("IMPORT CANCELLED BY USER.");
+      showFeedback("IMPORT CANCELLED.");
     } else if (!res.ok) {
-      showFeedback(`ERROR — ${res.error || "Import failed."}`);
+      showFeedback(`ERROR: ${res.error || "Import failed."}`);
     } else {
       showFeedback(res.summary.toUpperCase());
       ArchiveUI.showToast(res.summary.toUpperCase());
@@ -314,7 +244,6 @@ function wireIntegrations() {
     renderProfile();
   });
 
-  // Platform fetch button
   document.getElementById("platform-fetch-btn")?.addEventListener("click", async () => {
     const source = document.getElementById("platform-source-select").value;
     const value = document.getElementById("platform-username-input").value.trim();
@@ -322,15 +251,15 @@ function wireIntegrations() {
       showFeedback("ENTER A USERNAME OR STEAM ID.");
       return;
     }
-    showFeedback(`FETCHING FROM ${source.toUpperCase()}...`);
+    showFeedback(`FETCHING ${source.toUpperCase()}...`);
     const payload = source === "steam" ? { steam_id: value } : { username: value };
     const res = await window.ArchiveImporter.pullPlatform(source, payload);
     if (!res.ok) {
-      showFeedback(`ERROR — ${res.warning || res.error || "Fetch failed."}`);
+      showFeedback(`ERROR: ${res.warning || res.error || "Fetch failed."}`);
       return;
     }
     if (!res.items?.length) {
-      showFeedback(`NO ITEMS FOUND ON ${source.toUpperCase()}.`);
+      showFeedback("NO ITEMS FOUND.");
       return;
     }
     pendingImport = { type: "items", items: res.items, sourceLabel: source.toUpperCase() };
@@ -339,7 +268,6 @@ function wireIntegrations() {
     await refreshPreviewSummary();
   });
 
-  // File input parser
   document.getElementById("import-file-input")?.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -359,13 +287,13 @@ function wireIntegrations() {
       }
 
       if (selectedFormat === "trakt-zip" || lowerName.endsWith(".zip")) {
-        showFeedback("READING TRAKT ZIP...");
+        showFeedback("READING ZIP...");
         const parsed = await window.ArchiveParsers.parseTraktZip(file);
         if (!parsed.items.length) {
-          showFeedback("NO RECOGNIZED TRAKT ITEMS FOUND IN ZIP.");
+          showFeedback("NO ITEMS FOUND.");
           return;
         }
-        pendingImport = { type: "items", items: parsed.items, sourceLabel: "Trakt ZIP" };
+        pendingImport = { type: "items", items: parsed.items, sourceLabel: "TRAKT ZIP" };
         previewBox?.classList.remove("hidden");
         feedbackEl?.classList.add("hidden");
         await refreshPreviewSummary();
@@ -375,7 +303,7 @@ function wireIntegrations() {
       const text = await file.text();
       const parsed = window.ArchiveParsers.parseCsv(text, selectedFormat, file.name);
       if (!parsed.items.length) {
-        showFeedback("NO ITEMS FOUND IN CSV.");
+        showFeedback("NO ITEMS FOUND.");
         return;
       }
       pendingImport = { type: "items", items: parsed.items, sourceLabel: parsed.format.toUpperCase() };
@@ -383,20 +311,19 @@ function wireIntegrations() {
       feedbackEl?.classList.add("hidden");
       await refreshPreviewSummary();
     } catch (err) {
-      showFeedback(`ERROR — ${err?.message || "Failed to parse file."}`);
+      showFeedback(`ERROR: ${err?.message || "Failed to parse file."}`);
     } finally {
       e.target.value = "";
     }
   });
 
-  // Export buttons
   document.getElementById("export-json-btn")?.addEventListener("click", async () => {
     const res = await window.ArchiveExporter.exportArchiveJson();
-    showFeedback(`EXPORTED ${res.count} ITEMS TO ${res.filename}`);
+    showFeedback(`EXPORTED ${res.count} ITEMS.`);
   });
   document.getElementById("export-csv-btn")?.addEventListener("click", async () => {
     const res = await window.ArchiveExporter.exportYamtrackCsv();
-    showFeedback(`EXPORTED ${res.count} ITEMS TO ${res.filename}`);
+    showFeedback(`EXPORTED ${res.count} ITEMS.`);
   });
 }
 
@@ -405,7 +332,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   if (user) {
     window.__archiveUserId = user.id || user.uid || null;
     const email = user.email || "demo@archive.local";
-    const label = user.displayName ? `${user.displayName} · ${email}` : email;
+    const label = user.displayName ? `${user.displayName} / ${email}` : email;
     const initial = (user.displayName || email).charAt(0).toUpperCase();
     const emailEl = document.getElementById("profile-email");
     const avatarEl = document.getElementById("profile-initial");
@@ -428,20 +355,9 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
   }
   ArchiveUI.mount("profile");
-  wireSyncCard();
   captureSimklHash();
   wireIntegrations();
   renderProfile();
-
-  document.getElementById("profile-new-list-form")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const input = document.getElementById("profile-new-list-input");
-    const name = input.value.trim();
-    if (!name) return;
-    await window.ArchiveAPI.createList(name);
-    input.value = "";
-    renderProfile();
-  });
 
   document.getElementById("sign-out-btn")?.addEventListener("click", () => window.ArchiveAuth.signOut());
   window.addEventListener("archive:data-synced", renderProfile);

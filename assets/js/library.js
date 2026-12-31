@@ -227,16 +227,6 @@ function logEntryHTML(log) {
   return `<div class="log-entry"><div class="log-meta">${tag}${when}</div><p class="font-body-md text-primary text-sm mt-1">${ArchiveUI.esc(log.note)}</p></div>`;
 }
 
-function historyRowHTML(h) {
-  const when = new Date(h.timestamp).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" });
-  const actionLabel = String(h.action || "event").replace(/_/g, " ");
-  return `
-    <div class="history-row action-${ArchiveUI.esc(h.action || "")}">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase">${ArchiveUI.esc(actionLabel)} · ${when}</div>
-      ${h.details ? `<div class="font-body-md text-primary text-sm">${ArchiveUI.esc(h.details)}</div>` : ""}
-    </div>`;
-}
-
 function dateBadgesHTML(data) {
   const badges = [];
   if (data.started_at) badges.push(["Started", data.started_at]);
@@ -336,9 +326,8 @@ async function renderItem(category, itemSlug) {
   const data = await window.ArchiveAPI.fetchItemBySlug(category, itemSlug);
   if (!data) { root.innerHTML = `<div class="folder-empty">ITEM NOT FOUND</div>`; return; }
 
-  const [logs, history, lists] = await Promise.all([
+  const [logs, lists] = await Promise.all([
     window.ArchiveAPI.fetchLogs(data.id),
-    window.ArchiveAPI.fetchHistory(data.id, 30),
     window.ArchiveAPI.fetchLists(),
   ]);
 
@@ -398,11 +387,6 @@ async function renderItem(category, itemSlug) {
       </div>
       <div id="log-list">${logs.length ? logs.map(logEntryHTML).join("") : `<div class="folder-empty">NOTHING LOGGED YET</div>`}</div>
     </section>` : ""}
-
-    <section class="mt-8 mb-8">
-      <h3 class="font-headline-md text-primary uppercase mb-4">Tracking History</h3>
-      <div id="history-list">${history.length ? history.map(historyRowHTML).join("") : `<div class="folder-empty">NO HISTORY YET</div>`}</div>
-    </section>
   `;
 
   window.ArchiveAPI.hydratePostersIn(root);

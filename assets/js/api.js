@@ -424,7 +424,7 @@ window.ArchiveAPI = (function () {
           }
         }
       } catch (err) {
-        if (err.code === "NEEDS_REAUTH") setSyncState("needs_reauth", "Reconnect Drive to sync posters");
+        if (err?.code === "NEEDS_REAUTH") setSyncState("needs_reauth", "");
       }
     }
     return item.poster_url || "";
@@ -480,8 +480,7 @@ window.ArchiveAPI = (function () {
       schedulePush();
       hydratePostersIn(document);
     } catch (err) {
-      if (err?.code === "NEEDS_REAUTH") setSyncState("needs_reauth", "Reconnect Drive");
-      else console.warn("[Archive] Background poster archive skipped:", err?.message || err);
+      if (err?.code === "NEEDS_REAUTH") setSyncState("needs_reauth", "");
     }
   }
 
@@ -670,34 +669,33 @@ window.ArchiveAPI = (function () {
 
   async function pushNow() {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      setSyncState("offline", "Offline — saved locally");
+      setSyncState("offline", "");
       return { ok: false, state: "offline" };
     }
     if (!window.ArchiveDrive || !window.ArchiveDrive.hasToken()) {
-      setSyncState("needs_reauth", "Reconnect Drive to sync");
+      setSyncState("needs_reauth", "");
       return { ok: false, state: "needs_reauth" };
     }
 
-    setSyncState("syncing", "Syncing to Drive...");
+    setSyncState("syncing", "");
     try {
       const db = await buildDatabaseObject();
       await window.ArchiveDrive.pushDatabase(db);
       setDirty(false);
       lastSyncedAt = new Date().toISOString();
       try { localStorage.setItem(LS_LAST_SYNC_KEY, lastSyncedAt); } catch {}
-      setSyncState("synced", "Synced with Drive");
+      setSyncState("synced", "");
       return { ok: true, state: "synced" };
     } catch (err) {
       if (err?.code === "NEEDS_REAUTH") {
-        setSyncState("needs_reauth", "Reconnect Drive to sync");
+        setSyncState("needs_reauth", "");
         return { ok: false, state: "needs_reauth" };
       }
       if (err?.code === "OFFLINE") {
-        setSyncState("offline", "Offline — saved locally");
+        setSyncState("offline", "");
         return { ok: false, state: "offline" };
       }
-      console.warn("[Archive] Drive push failed:", err?.message || err);
-      setSyncState("offline", "Sync paused — saved locally");
+      setSyncState("offline", "");
       return { ok: false, error: err?.message || String(err) };
     }
   }
@@ -707,15 +705,15 @@ window.ArchiveAPI = (function () {
 
     activeSyncPromise = (async () => {
       if (typeof navigator !== "undefined" && !navigator.onLine) {
-        setSyncState("offline", "Offline — saved locally");
+        setSyncState("offline", "");
         return { ok: false, state: "offline" };
       }
       if (!window.ArchiveDrive || !window.ArchiveDrive.hasToken()) {
-        setSyncState("needs_reauth", "Reconnect Drive");
+        setSyncState("needs_reauth", "");
         return { ok: false, state: "needs_reauth" };
       }
 
-      setSyncState("syncing", "Syncing with Drive...");
+      setSyncState("syncing", "");
       try {
         const remote = await window.ArchiveDrive.pullDatabase();
         const [localItems, localLists, localHistory] = await Promise.all([
@@ -726,7 +724,7 @@ window.ArchiveAPI = (function () {
         const localIntegrations = getIntegrations();
 
         if (!remote) {
-          // Brand new vault — upload whatever exists locally
+          // Brand new vault: upload whatever exists locally
           const db = {
             version: 1,
             updated_at: new Date().toISOString(),
@@ -739,7 +737,7 @@ window.ArchiveAPI = (function () {
           setDirty(false);
           lastSyncedAt = new Date().toISOString();
           try { localStorage.setItem(LS_LAST_SYNC_KEY, lastSyncedAt); } catch {}
-          setSyncState("synced", "Vault ready");
+          setSyncState("synced", "");
           return { ok: true, state: "synced", updated: false };
         }
 
@@ -770,22 +768,21 @@ window.ArchiveAPI = (function () {
         setDirty(false);
         lastSyncedAt = new Date().toISOString();
         try { localStorage.setItem(LS_LAST_SYNC_KEY, lastSyncedAt); } catch {}
-        setSyncState("synced", "Synced with Drive");
+        setSyncState("synced", "");
         try {
           window.dispatchEvent(new CustomEvent("archive:data-synced"));
         } catch {}
         return { ok: true, state: "synced", updated: true };
       } catch (err) {
         if (err?.code === "NEEDS_REAUTH") {
-          setSyncState("needs_reauth", "Reconnect Drive");
+          setSyncState("needs_reauth", "");
           return { ok: false, state: "needs_reauth" };
         }
         if (err?.code === "OFFLINE") {
-          setSyncState("offline", "Offline — saved locally");
+          setSyncState("offline", "");
           return { ok: false, state: "offline" };
         }
-        console.warn("[Archive] Drive sync failed:", err?.message || err);
-        setSyncState("offline", "Sync error — using local copy");
+        setSyncState("offline", "");
         return { ok: false, error: err?.message || String(err) };
       } finally {
         activeSyncPromise = null;
@@ -808,7 +805,7 @@ window.ArchiveAPI = (function () {
       syncWithDrive().catch(() => {});
     });
     window.addEventListener("offline", () => {
-      setSyncState("offline", "Offline — saved locally");
+      setSyncState("offline", "");
     });
   }
 
@@ -970,15 +967,14 @@ window.ArchiveAPI = (function () {
         if (window.ArchiveDrive) {
           await window.ArchiveDrive.putCachedPosterBlob(fileId, webpBlob);
         }
-        setSyncState("needs_reauth", "Poster saved locally — reconnect Drive to upload");
+        setSyncState("needs_reauth", "");
       }
 
       const objectUrl = URL.createObjectURL(webpBlob);
       objectUrlCache.set(fileId, objectUrl);
       return { ok: true, fileId, url: objectUrl, poster_drive_id: fileId, poster_custom: true };
     } catch (err) {
-      if (err?.code === "NEEDS_REAUTH") setSyncState("needs_reauth", "Reconnect Drive");
-      console.warn("[Archive] Poster upload failed:", err);
+      if (err?.code === "NEEDS_REAUTH") setSyncState("needs_reauth", "");
       return { ok: false, error: err?.message || String(err) };
     }
   }
