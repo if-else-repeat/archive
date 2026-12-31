@@ -1017,9 +1017,12 @@ window.ArchiveUI = (function () {
     const statuses = window.getAllowedStatuses(mediaKey);
     const currentNorm = normalizeStatus(editState.status);
     const hasLegacyStatus = currentNorm && !statuses.some((s) => s.value === currentNorm);
+    const isYouTubeVideo = ["youtube", "video", "youtube_short"].includes(String(mediaKey).toLowerCase()) || editState.category === "youtube" || editState.source === "youtube";
     const isSingleWatch = ["movie", "movies", "documentary", "youtube", "video", "youtube_short"].includes(String(mediaKey).toLowerCase());
-    const unitLbl = mediaNumericLabel(mediaKey);
+    const unitLbl = isYouTubeVideo ? "Duration (min)" : mediaNumericLabel(mediaKey);
     const creatorLbl = mediaCreatorLabel(mediaKey);
+    const posterFieldLbl = isYouTubeVideo ? "Thumbnail URL" : "Custom Poster URL";
+    const overviewFieldLbl = isYouTubeVideo ? "Description" : "Synopsis";
 
     body.innerHTML = `
       <div class="grid grid-cols-[1fr_92px] gap-2.5 mb-2.5">
@@ -1047,6 +1050,7 @@ window.ArchiveUI = (function () {
         </div>
       </div>
 
+      ${!isYouTubeVideo ? `
       <div class="grid grid-cols-2 gap-2.5 mb-2.5">
         <div>
           <label class="edit-field-label" for="sheet-score">Rating (0-10)</label>
@@ -1056,7 +1060,7 @@ window.ArchiveUI = (function () {
           <label class="edit-field-label" for="sheet-repeats">Repeats</label>
           <input id="sheet-repeats" type="number" min="0" class="edit-field-input" value="${editState.repeats ?? 0}"/>
         </div>
-      </div>
+      </div>` : ""}
 
       <div class="grid grid-cols-2 gap-2.5 mb-2.5">
         <div>
@@ -1070,11 +1074,15 @@ window.ArchiveUI = (function () {
         </div>` : `
         <div>
           <label class="edit-field-label" for="sheet-creators">${esc(creatorLbl)}</label>
-          <input id="sheet-creators" class="edit-field-input" placeholder="Comma separated" value="${esc((editState.creators || []).join(", "))}"/>
+          <input id="sheet-creators" class="edit-field-input" placeholder="${isYouTubeVideo ? "Channel name" : "Comma separated"}" value="${esc((editState.creators || []).join(", "))}"/>
         </div>`}
       </div>
 
-      ${!isSingleWatch ? `
+      ${isYouTubeVideo ? `
+      <div class="mb-2.5">
+        <label class="edit-field-label" for="sheet-source-url">Video URL</label>
+        <input id="sheet-source-url" class="edit-field-input text-xs" placeholder="https://www.youtube.com/watch?v=..." value="${esc(editState.source_url || "")}"/>
+      </div>` : (!isSingleWatch ? `
       <div class="grid grid-cols-2 gap-2.5 mb-2.5">
         <div>
           <label class="edit-field-label" for="sheet-creators">${esc(creatorLbl)}</label>
@@ -1088,11 +1096,11 @@ window.ArchiveUI = (function () {
       <div class="mb-2.5">
         <label class="edit-field-label" for="sheet-genres">Genres</label>
         <input id="sheet-genres" class="edit-field-input" placeholder="Drama, Sci-Fi" value="${esc((editState.genres || []).join(", "))}"/>
-      </div>`}
+      </div>`)}
 
       <div class="grid grid-cols-[1fr_auto] gap-2 items-end mb-2.5">
         <div>
-          <label class="edit-field-label" for="sheet-poster-url">Custom Poster URL</label>
+          <label class="edit-field-label" for="sheet-poster-url">${posterFieldLbl}</label>
           <input id="sheet-poster-url" class="edit-field-input text-xs" placeholder="https://..." value="${esc(editState.poster_url || "")}"/>
         </div>
         <label for="sheet-poster-file" class="upload-btn py-2 px-3 text-[10px] whitespace-nowrap">
@@ -1103,8 +1111,8 @@ window.ArchiveUI = (function () {
       </div>
 
       <div class="mb-2.5">
-        <label class="edit-field-label" for="sheet-overview">Synopsis</label>
-        <textarea id="sheet-overview" rows="2" class="edit-field-input" placeholder="Short summary">${esc(editState.overview || "")}</textarea>
+        <label class="edit-field-label" for="sheet-overview">${overviewFieldLbl}</label>
+        <textarea id="sheet-overview" rows="2" class="edit-field-input" placeholder="${isYouTubeVideo ? "Video description" : "Short summary"}">${esc(editState.overview || "")}</textarea>
       </div>
 
       <div class="mb-2.5">
@@ -1127,6 +1135,7 @@ window.ArchiveUI = (function () {
     bindInput("sheet-progress", (e) => { editState.progress = e.target.value; });
     bindInput("sheet-creators", (e) => { editState.creators = e.target.value.split(",").map((s) => s.trim()).filter(Boolean); });
     bindInput("sheet-genres", (e) => { editState.genres = e.target.value.split(",").map((s) => s.trim()).filter(Boolean); });
+    bindInput("sheet-source-url", (e) => { editState.source_url = e.target.value.trim(); refreshEditExtLinksPreview(); });
     bindInput("sheet-poster-url", (e) => { editState.poster_url = e.target.value.trim(); });
     bindInput("sheet-overview", (e) => { editState.overview = e.target.value; });
     bindInput("sheet-notes", (e) => { editState.notes = e.target.value; });

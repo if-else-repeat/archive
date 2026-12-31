@@ -123,7 +123,7 @@ export function uniqueStrings(list) {
 
 export function normalizeExternalIds(ids = {}) {
   const out = {};
-  const allowed = ["imdb", "tmdb", "tvdb", "mal", "anilist", "isbn", "simkl", "steam"];
+  const allowed = ["imdb", "tmdb", "tvdb", "mal", "anilist", "isbn", "simkl", "steam", "youtube", "igdb"];
   for (const key of allowed) {
     const val = ids[key];
     if (val !== null && val !== undefined && String(val).trim() !== "") {
@@ -152,6 +152,7 @@ export function normalizeItem({
   seasons = undefined,
   aspect_hint = undefined,
   source_url = undefined,
+  metadata = undefined,
 } = {}) {
   const normalizedDate = release_date ? String(release_date).trim() : null;
   const normalizedYear = year !== null && year !== undefined
@@ -189,6 +190,9 @@ export function normalizeItem({
   }
   if (source_url) {
     item.source_url = String(source_url).trim();
+  }
+  if (metadata && typeof metadata === "object" && !Array.isArray(metadata)) {
+    item.metadata = { ...metadata };
   }
 
   return item;

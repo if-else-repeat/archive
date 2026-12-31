@@ -1724,6 +1724,227 @@ body::before {
   transform: translateY(0);
   pointer-events: auto;
 }
+@media (min-width: 768px){
+  .bottom-sheet{
+    left: 50%;
+    right: auto;
+    width: 100%;
+    max-width: 640px;
+    margin: 0;
+    transform: translate(-50%, 105%);
+  }
+  .bottom-sheet.open{
+    transform: translate(-50%, 0);
+  }
+}
+
+/* ===== Dedicated YouTube Detail Page (Mobile, Tablet, Desktop 2-Column) ===== */
+main.is-yt-detail{
+  max-width: none;
+  padding: 0;
+}
+.yt-detail-shell{
+  width: 100%;
+  padding: 0;
+}
+.yt-stage{
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.yt-thumb-frame{
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000;
+  border: 0;
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+.yt-thumb-frame img{
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.yt-thumb-frame:hover .poster-edit-btn,
+.yt-thumb-frame .poster-edit-btn:focus{
+  opacity: 1;
+}
+.yt-meta-wrap{
+  padding: 14px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.yt-title-row{
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.yt-title{
+  flex: 1 1 0%;
+  min-width: 0;
+  margin: 0;
+  font-family: 'Bricolage Grotesque', sans-serif;
+  font-weight: 800;
+  font-size: 20px;
+  line-height: 1.2;
+  color: #f8f0dc;
+  word-break: break-word;
+}
+.yt-title-link{
+  color: inherit;
+  text-decoration: none;
+  transition: color 120ms ease;
+}
+.yt-title-link:hover,
+.yt-title-link:focus-visible{
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.yt-ext-arrow{
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-left: 6px;
+  vertical-align: -1px;
+  color: var(--text-muted);
+}
+.yt-title-link:hover .yt-ext-arrow,
+.yt-title-link:focus-visible .yt-ext-arrow{
+  color: var(--accent);
+}
+.yt-channel-row{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Space Mono', monospace;
+  font-size: 11px;
+  color: #9a9890;
+  line-height: 1.4;
+}
+.yt-channel-link{
+  color: #c2caad;
+  text-decoration: none;
+}
+.yt-channel-link:hover{
+  color: var(--accent);
+  text-decoration: underline;
+}
+.yt-channel-sep{
+  color: #555;
+}
+.yt-desc-box{
+  margin-top: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-color);
+  padding: 12px 14px;
+}
+.yt-desc-text{
+  margin: 0;
+  font-family: 'Fira Sans', sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #d6d2cb;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: hidden;
+}
+.yt-desc-text.is-collapsed{
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+.yt-desc-toggle{
+  margin-top: 8px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font-family: 'Space Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--accent);
+  cursor: pointer;
+}
+.yt-desc-toggle:hover{
+  text-decoration: underline;
+}
+.yt-notes-box{
+  margin-top: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-color);
+  padding: 12px 14px;
+}
+.yt-thoughts-rail{
+  padding: 18px 16px 32px;
+  min-width: 0;
+}
+.yt-thoughts-head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.yt-thoughts-box{
+  background: var(--surface);
+  border: 1px solid var(--border-color);
+  padding: 14px;
+}
+
+/* Tablet: 768px to 1023px */
+@media (min-width: 768px){
+  .yt-detail-shell{
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 20px 24px 40px;
+  }
+  .yt-thumb-frame{
+    border: 1px solid var(--border-color);
+  }
+  .yt-meta-wrap{
+    padding: 14px 0 0;
+    gap: 10px;
+  }
+  .yt-title{
+    font-size: 24px;
+  }
+  .yt-thoughts-rail{
+    padding: 22px 0 0;
+  }
+}
+
+/* Desktop: >= 1024px 2-column workbench */
+@media (min-width: 1024px){
+  .yt-detail-shell{
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 24px 32px 48px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(320px, 420px);
+    gap: 28px;
+    align-items: start;
+  }
+  .yt-title{
+    font-size: 26px;
+  }
+  .yt-desc-text.is-collapsed{
+    -webkit-line-clamp: 7;
+  }
+  .yt-thoughts-rail{
+    position: sticky;
+    top: 76px;
+    padding: 0;
+  }
+}
 .bottom-sheet-head{
   position: sticky;
   top: 0;

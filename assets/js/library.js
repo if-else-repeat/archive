@@ -530,6 +530,7 @@ function folderCardHTML(cat, count, color) {
 
 async function renderFolderGrid() {
   closeFilterDrawer();
+  document.querySelector("main")?.classList.remove("is-yt-detail");
   ArchiveUI.setHeaderContext({ category: null, showFilter: true, addPreset: "" });
   const root = document.getElementById("library-root");
   const [counts, lists, allItems] = await Promise.all([
@@ -715,6 +716,7 @@ function infoCardHTML(item, cat, color) {
 
 async function renderRoom(slug) {
   closeFilterDrawer();
+  document.querySelector("main")?.classList.remove("is-yt-detail");
   const cat = window.ArchiveConfigHelpers.categoryFor(slug);
   const root = document.getElementById("library-root");
   if (!cat) {
@@ -1066,6 +1068,229 @@ async function maybeLazyFetchEpisodes(data, category, itemSlug, seasonNumber) {
   }
 }
 
+// ---------------- Dedicated YouTube Detail Renderer (Mobile, Tablet, Desktop 2-Column) ----------------
+
+const attemptedYouTubeHydrate = new Set();
+
+function extractYtVideoId(raw) {
+  if (!raw) return "";
+  const str = String(raw).trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(str)) return str;
+  const m = str.match(/(?:youtube\.com\/(?:watch\?.*?v=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i);
+  return m ? m[1] : "";
+}
+
+function isYouTubeDetailItem(data, cat) {
+  const slug = String(cat?.slug || data?.category || "").toLowerCase();
+  const mt = String(data?.media_type || "").toLowerCase();
+  const src = String(data?.source || "").toLowerCase();
+  return slug === "youtube" || src === "youtube" || mt === "youtube" || mt === "video" || mt === "youtube_short";
+}
+
+function sanitizeRealYtDescription(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  const trimmed = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  if (!trimmed) return "";
+  if (/^(no description available|no overview|no summary|video by\s+.+\.?)$/i.test(trimmed)) {
+    return "";
+  }
+  return trimmed;
+}
+
+function ytExtArrowSVG() {
+  return `<svg class="yt-ext-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg>`;
+}
+
+function ytThumbImgHTML(data, videoId, cat) {
+  const customSrc = window.ArchiveAPI.getPosterObjectUrlSync(data);
+  const directYt = videoId ? `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg` : "";
+  const fallback = data.poster_custom
+    ? normPoster(data.poster_url || "")
+    : (directYt || normPoster(data.poster_url || ""));
+  if (customSrc || data.poster_drive_id || fallback) {
+    return `<img src="${ArchiveUI.esc(customSrc || fallback)}" data-poster-drive-id="${ArchiveUI.esc(data.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(fallback)}" data-poster-title="${ArchiveUI.esc(data.title || "")}" referrerpolicy="no-referrer" loading="lazy" decoding="async" alt=""/>`;
+  }
+  return `<div class="poster-placeholder"><span>${ArchiveUI.esc(data.title || cat?.label || "YOUTUBE")}</span></div>`;
+}
+
+async function maybeLazyHydrateYouTube(data, videoId, category, itemSlug) {
+  if (!videoId || attemptedYouTubeHydrate.has(data.id)) return;
+  const realDesc = sanitizeRealYtDescription(data.overview || data.description || data.metadata?.description || "");
+  const channelName = String(data.metadata?.channel_name || (Array.isArray(data.creators) ? data.creators[0] : "") || "").trim();
+  if (realDesc && channelName) return;
+
+  attemptedYouTubeHydrate.add(data.id);
+  const res = await window.ArchiveAPI.fetchMetadataDetails("youtube", "video", videoId);
+  const remote = res?.result;
+  if (!remote) return;
+
+  const remoteDesc = sanitizeRealYtDescription(remote.overview || remote.metadata?.description || "");
+  const remoteChannel = String(remote.metadata?.channel_name || (Array.isArray(remote.creators) ? remote.creators[0] : "") || "").trim();
+  const remoteChannelUrl = String(remote.metadata?.channel_url || "").trim();
+
+  const patch = {};
+  let changed = false;
+
+  if (!realDesc && remoteDesc) {
+    patch.overview = remoteDesc;
+    changed = true;
+  }
+  if (!channelName && remoteChannel) {
+    patch.creators = [remoteChannel];
+    changed = true;
+  }
+  if (!data.total_units && remote.total_units) {
+    patch.total_units = remote.total_units;
+    patch.unit_label = "min";
+    changed = true;
+  }
+  if (!data.year && remote.year) {
+    patch.year = String(remote.year);
+    changed = true;
+  }
+  if (!data.release_date && remote.release_date) {
+    patch.release_date = remote.release_date;
+    changed = true;
+  }
+  if (!data.poster_custom && !data.poster_url && remote.poster_url) {
+    patch.poster_url = remote.poster_url;
+    changed = true;
+  }
+  if (remoteChannelUrl && !data.metadata?.channel_url) {
+    patch.metadata = {
+      ...(data.metadata || {}),
+      channel_name: channelName || remoteChannel,
+      channel_url: remoteChannelUrl,
+      description: realDesc || remoteDesc || "",
+    };
+    changed = true;
+  } else if (changed) {
+    patch.metadata = {
+      ...(data.metadata || {}),
+      channel_name: channelName || remoteChannel,
+      description: realDesc || remoteDesc || "",
+    };
+  }
+  if (changed && !data.external_ids?.youtube) {
+    patch.external_ids = { ...(data.external_ids || {}), youtube: videoId };
+  }
+
+  if (changed) {
+    await window.ArchiveAPI.updateItem(data.id, patch, { silent: true });
+    renderItem(category, itemSlug);
+  }
+}
+
+function renderYouTubeDetail(root, data, cat, arch, logs) {
+  document.querySelector("main")?.classList.add("is-yt-detail");
+
+  const videoId =
+    extractYtVideoId(data.external_ids?.youtube) ||
+    extractYtVideoId(data.external_id) ||
+    extractYtVideoId(data.source_url) ||
+    extractYtVideoId(data.url);
+  const rawUrl = String(data.source_url || data.url || "").trim();
+  const watchUrl = /^https?:\/\//i.test(rawUrl)
+    ? rawUrl
+    : (videoId ? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}` : "");
+
+  const channelName = String(
+    data.metadata?.channel_name || (Array.isArray(data.creators) ? data.creators[0] : "") || ""
+  ).trim();
+  const rawChannelUrl = String(data.metadata?.channel_url || "").trim();
+  const channelUrl = /^https?:\/\//i.test(rawChannelUrl) ? rawChannelUrl : "";
+
+  const durationText = data.total_units ? `${data.total_units}m` : "";
+  const yearText = data.year || (data.release_date ? String(data.release_date).slice(0, 4) : "");
+  const channelParts = [];
+  if (channelName) {
+    channelParts.push(
+      channelUrl
+        ? `<a href="${ArchiveUI.esc(channelUrl)}" target="_blank" rel="noopener noreferrer" class="yt-channel-link">${ArchiveUI.esc(channelName)}</a>`
+        : `<span>${ArchiveUI.esc(channelName)}</span>`
+    );
+  }
+  if (durationText) channelParts.push(`<span>${ArchiveUI.esc(durationText)}</span>`);
+  else if (yearText) channelParts.push(`<span>${ArchiveUI.esc(yearText)}</span>`);
+
+  const realDescription = sanitizeRealYtDescription(
+    data.overview || data.description || data.metadata?.description || ""
+  );
+  const lineCount = realDescription ? realDescription.split("\n").length : 0;
+  const likelyLong = Boolean(realDescription && (realDescription.length > 260 || lineCount > 5));
+
+  root.innerHTML = `
+    <div class="yt-detail-shell">
+      <div class="yt-stage">
+        <div class="yt-thumb-frame">
+          ${ytThumbImgHTML(data, videoId, cat)}
+          ${ArchiveUI.posterEditButtonHTML()}
+        </div>
+
+        <div class="yt-meta-wrap">
+          <div class="yt-title-row">
+            <h1 class="yt-title">
+              ${watchUrl
+                ? `<a href="${ArchiveUI.esc(watchUrl)}" target="_blank" rel="noopener noreferrer" class="yt-title-link">${ArchiveUI.esc(data.title)}${ytExtArrowSVG()}</a>`
+                : ArchiveUI.esc(data.title)}
+            </h1>
+            ${ArchiveUI.editButtonHTML()}
+          </div>
+
+          ${channelParts.length ? `<div class="yt-channel-row">${channelParts.join(`<span class="yt-channel-sep">/</span>`)}</div>` : ""}
+
+          ${realDescription ? `
+          <div class="yt-desc-box">
+            <p id="yt-desc-text" class="yt-desc-text ${likelyLong ? "is-collapsed" : ""}">${ArchiveUI.esc(realDescription)}</p>
+            ${likelyLong ? `<button type="button" id="yt-desc-toggle" class="yt-desc-toggle" aria-expanded="false">Show More</button>` : ""}
+          </div>` : ""}
+
+          ${data.notes ? `
+          <div class="yt-notes-box">
+            <div class="detail-meta-key mb-1">Notes</div>
+            <p class="font-body-md text-primary text-sm whitespace-pre-wrap">${ArchiveUI.esc(data.notes)}</p>
+          </div>` : ""}
+        </div>
+      </div>
+
+      <aside class="yt-thoughts-rail">
+        <div class="yt-thoughts-head">
+          <h3 class="font-headline-md text-primary uppercase text-base">Thoughts</h3>
+          ${ArchiveUI.addLogButtonHTML()}
+        </div>
+        <div class="yt-thoughts-box">
+          <div id="log-list">${logs.length ? logs.map(detailThoughtHTML).join("") : `<div class="detail-thoughts-empty">NO THOUGHTS YET</div>`}</div>
+        </div>
+      </aside>
+    </div>
+  `;
+
+  window.ArchiveAPI.hydratePostersIn(root);
+  window.onArchiveLogAdded = () => renderItem(cat.slug, data.slug);
+  window.onArchiveItemAdded = () => renderItem(cat.slug, data.slug);
+  ArchiveUI.wireAddLogButton(data.id, arch.log);
+  ArchiveUI.wireEditButton(data, cat.slug);
+  ArchiveUI.wirePosterEdit(data.id, () => renderItem(cat.slug, data.slug));
+
+  const descEl = document.getElementById("yt-desc-text");
+  const toggleBtn = document.getElementById("yt-desc-toggle");
+  if (descEl && toggleBtn) {
+    // Hide toggle if short text happens to fit inside clamped area on desktop
+    if (descEl.scrollHeight > 0 && descEl.clientHeight > 0 && descEl.scrollHeight <= descEl.clientHeight + 2) {
+      descEl.classList.remove("is-collapsed");
+      toggleBtn.remove();
+    } else {
+      toggleBtn.addEventListener("click", () => {
+        const collapsed = descEl.classList.toggle("is-collapsed");
+        toggleBtn.textContent = collapsed ? "Show More" : "Show Less";
+        toggleBtn.setAttribute("aria-expanded", String(!collapsed));
+      });
+    }
+  }
+
+  maybeLazyHydrateYouTube(data, videoId, cat.slug, data.slug).catch(() => {});
+}
+
 async function renderItem(category, itemSlug) {
   closeFilterDrawer();
   closeStatusPopover();
@@ -1075,6 +1300,7 @@ async function renderItem(category, itemSlug) {
   const cat = window.ArchiveConfigHelpers.categoryFor(category);
   const root = document.getElementById("library-root");
   if (!cat) {
+    document.querySelector("main")?.classList.remove("is-yt-detail");
     ArchiveUI.setHeaderContext({ category: null, showFilter: false, addPreset: "" });
     root.innerHTML = `<div class="folder-empty">ITEM NOT FOUND</div>`;
     return;
@@ -1087,9 +1313,19 @@ async function renderItem(category, itemSlug) {
 
   let data = await window.ArchiveAPI.fetchItemBySlug(category, itemSlug);
   if (!data) {
+    document.querySelector("main")?.classList.remove("is-yt-detail");
     root.innerHTML = `<div class="folder-empty">ITEM NOT FOUND</div>`;
     return;
   }
+
+  // Dedicated YouTube detail page (mobile full-width, tablet single-col, desktop 2-column workbench)
+  if (isYouTubeDetailItem(data, cat)) {
+    const logs = await window.ArchiveAPI.fetchLogs(data.id);
+    renderYouTubeDetail(root, data, cat, arch, logs);
+    return;
+  }
+
+  document.querySelector("main")?.classList.remove("is-yt-detail");
 
   // Hydrate / repair / backfill aired watched episodes on load without stamping today's date
   if (window.ArchiveAPI.hydrateEpisodeTicks) {
