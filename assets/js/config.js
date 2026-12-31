@@ -408,6 +408,64 @@ window.ARCHIVE_CATEGORIES = [
   { slug: "collections",     label: "Collections",     icon: "folder_special", group: "life",   archetype: "collection" },
 ];
 
+// ============================================================
+// Fixed media aspect ratios (Width : Height) used globally
+// across Home, Library, Search, and Detail pages.
+// ============================================================
+window.MEDIA_ASPECT_RATIOS = {
+  movie:         { css: "2 / 3",  className: "aspect-ratio-2-3",  ratio: 2 / 3 },
+  tv:            { css: "2 / 3",  className: "aspect-ratio-2-3",  ratio: 2 / 3 },
+  anime:         { css: "2 / 3",  className: "aspect-ratio-2-3",  ratio: 2 / 3 },
+  documentary:   { css: "2 / 3",  className: "aspect-ratio-2-3",  ratio: 2 / 3 },
+  book:          { css: "2 / 3",  className: "aspect-ratio-2-3",  ratio: 2 / 3 },
+  manga:         { css: "2 / 3",  className: "aspect-ratio-2-3",  ratio: 2 / 3 },
+  game:          { css: "3 / 4",  className: "aspect-ratio-3-4",  ratio: 3 / 4 },
+  youtube:       { css: "16 / 9", className: "aspect-ratio-16-9", ratio: 16 / 9 },
+  youtube_short: { css: "9 / 16", className: "aspect-ratio-9-16", ratio: 9 / 16 },
+  podcast:       { css: "1 / 1",  className: "aspect-ratio-1-1",  ratio: 1 },
+  music:         { css: "1 / 1",  className: "aspect-ratio-1-1",  ratio: 1 },
+  article:       { css: "16 / 9", className: "aspect-ratio-16-9", ratio: 16 / 9 },
+};
+
+const MEDIA_ASPECT_ALIAS = {
+  movies: "movie",
+  movie: "movie",
+  "tv-shows": "tv",
+  tv: "tv",
+  anime: "anime",
+  documentaries: "documentary",
+  documentary: "documentary",
+  books: "book",
+  book: "book",
+  manga: "manga",
+  comics: "manga",
+  comic: "manga",
+  games: "game",
+  game: "game",
+  boardgames: "game",
+  boardgame: "game",
+  youtube: "youtube",
+  video: "youtube",
+  youtube_short: "youtube_short",
+  "youtube-shorts": "youtube_short",
+  short: "youtube_short",
+  shorts: "youtube_short",
+  podcasts: "podcast",
+  podcast: "podcast",
+  music: "music",
+  album: "music",
+  articles: "article",
+  article: "article",
+  "research-papers": "article",
+  magazines: "article",
+};
+
+window.getMediaAspectRatio = function getMediaAspectRatio(mediaTypeOrSlug) {
+  const raw = String(mediaTypeOrSlug || "").trim().toLowerCase();
+  const key = MEDIA_ASPECT_ALIAS[raw] || raw;
+  return window.MEDIA_ASPECT_RATIOS[key] || window.MEDIA_ASPECT_RATIOS.movie;
+};
+
 window.ArchiveConfigHelpers = {
   categoryFor(slug) { return window.ARCHIVE_CATEGORIES.find((c) => c.slug === slug); },
   categoryForMediaType(mediaType) {
@@ -416,6 +474,9 @@ window.ArchiveConfigHelpers = {
   archetypeFor(slug) {
     const cat = this.categoryFor(slug);
     return cat ? window.ARCHIVE_ARCHETYPES[cat.archetype] : null;
+  },
+  mediaAspectRatio(mediaTypeOrSlug) {
+    return window.getMediaAspectRatio(mediaTypeOrSlug);
   },
   normalizeStatus(raw) {
     if (!raw || typeof raw !== "string") return "future";

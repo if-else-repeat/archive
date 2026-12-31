@@ -188,20 +188,25 @@ window.ArchiveUI = (function () {
 
   function modalShellHTML() {
     return `
-    <div id="add-modal" class="fixed inset-0 z-[100] hidden items-end md:items-center justify-center modal-backdrop">
-      <div class="curved-card w-full md:max-w-lg p-5 max-h-[90vh] overflow-y-auto">
-        <div class="flex justify-between items-center mb-4">
-          <h3 id="add-modal-title" class="font-headline-md text-primary uppercase text-lg">Add to Archive</h3>
-          <button id="add-modal-close" class="icon-btn"><span class="material-symbols-outlined">close</span></button>
+    <div id="add-modal" class="fixed inset-0 z-[100] hidden items-start md:items-center justify-center modal-backdrop archive-modal-backdrop">
+      <div class="edit-panel-card">
+        <div class="flex justify-between items-center gap-2 mb-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <h3 id="add-modal-title" class="font-headline-md text-primary uppercase text-base truncate">Add to Archive</h3>
+          </div>
+          <button id="add-modal-close" type="button" class="icon-btn" aria-label="Close"><span class="material-symbols-outlined">close</span></button>
         </div>
-        <div class="flex items-center justify-between gap-2 mb-4">
+        <div id="add-meta-strip" class="flex items-center justify-between gap-2 mb-3">
           <div id="add-category-badge"></div>
           <button id="toggle-custom-entry" type="button" class="brut-btn-sm hidden">Create Custom Entry</button>
         </div>
-        <div id="add-dynamic-fields"></div>
-        <div class="flex gap-2 mt-4">
-          <button id="add-submit" class="flex-grow bg-primary-container text-on-primary-container border-3 border-black rounded-2xl p-3 font-headline-md uppercase brutalist-shadow-black active:translate-y-0.5 active:translate-x-0.5 active:shadow-none">Keep it</button>
-          <button id="add-delete-btn" type="button" class="brut-btn-sm danger hidden px-3">Delete</button>
+        <div id="add-dynamic-fields" class="edit-panel-body"></div>
+        <div class="edit-action-bar">
+          <div class="flex items-center gap-2">
+            <button id="add-cancel-btn" type="button" class="edit-cancel-btn">Cancel</button>
+            <button id="add-delete-btn" type="button" class="brut-btn-sm danger hidden">Delete</button>
+          </div>
+          <button id="add-submit" type="button" class="edit-save-btn">Keep it</button>
         </div>
         <p id="add-status-msg" class="font-meta-mono text-[10px] text-brut-cyan mt-2 hidden"></p>
       </div>
@@ -247,11 +252,17 @@ window.ArchiveUI = (function () {
 
   function dynamicFieldsHTML() {
     const arch = window.ARCHIVE_ARCHETYPES[state.archetypeKey];
-    const mCfg = mediaStatusConfig(state.category || state.media_type);
+    const mediaKey = state.category || state.media_type;
+    const mCfg = mediaStatusConfig(mediaKey);
     const isEditing = Boolean(state.editingId);
     const isCustom = Boolean(state.isCustomMode);
+    const isMovie = mediaKey === "movies" || mediaKey === "movie";
     const showCatSelector = !isEditing && (isCustom || state.allowCategorySelect);
     const toggleBtn = document.getElementById("toggle-custom-entry");
+    const metaStrip = document.getElementById("add-meta-strip");
+    if (metaStrip) {
+      metaStrip.classList.toggle("hidden", isEditing);
+    }
     if (toggleBtn) {
       if (isEditing || !arch?.fetchable) {
         toggleBtn.classList.add("hidden");
@@ -263,101 +274,168 @@ window.ArchiveUI = (function () {
 
     let html = "";
 
+    if (isEditing) {
+      const statuses = window.getAllowedStatuses(mediaKey);
+      const currentNorm = normalizeStatus(state.status);
+      const hasLegacyStatus = currentNorm && !statuses.some((s) => s.value === currentNorm);
+      const ext = state.external_ids || {};
+      const totalLabel = isMovie ? "Runtime (min)" : "Total Units";
+      const creatorLabel = isMovie ? "Director" : "Creators";
+      const overviewLabel = isMovie ? "Synopsis" : "Overview";
+
+      html += `
+      <div class="mb-2.5">
+        <label class="edit-field-label" for="add-title">Title</label>
+        <input id="add-title" class="edit-field-input" placeholder="Title" value="${esc(state.title || "")}"/>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+        <div>
+          <label class="edit-field-label" for="edit-status-select">Status</label>
+          <select id="edit-status-select" class="edit-field-input">
+            ${statuses.map((s) => `<option value="${s.value}" ${currentNorm === s.value ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
+            ${hasLegacyStatus ? `<option value="${currentNorm}" selected>${esc(window.getStatusLabel(mediaKey, currentNorm))}</option>` : ""}
+          </select>
+        </div>
+        <div>
+          <label class="edit-field-label" for="edit-completed-at">${esc(mCfg.completedLabel || "Finished")} Date</label>
+          <input id="edit-completed-at" type="date" class="edit-field-input" value="${esc(state.completed_at || "")}"/>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+        <div>
+          <label class="edit-field-label" for="edit-year">Year</label>
+          <input id="edit-year" class="edit-field-input" placeholder="2026" value="${esc(state.year || "")}"/>
+        </div>
+        <div>
+          <label class="edit-field-label" for="edit-total-units">${totalLabel}</label>
+          <input id="edit-total-units" type="number" min="0" class="edit-field-input" placeholder="158" value="${state.total_units ?? ""}"/>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+        <div>
+          <label class="edit-field-label" for="edit-score">Rating (0-10)</label>
+          <input id="edit-score" type="number" min="0" max="10" step="0.5" class="edit-field-input" placeholder="-" value="${state.score ?? ""}"/>
+        </div>
+        <div>
+          <label class="edit-field-label" for="edit-repeats">Repeats</label>
+          <input id="edit-repeats" type="number" min="0" class="edit-field-input" value="${state.repeats ?? 0}"/>
+        </div>
+      </div>
+      ${!isMovie ? `
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+        <div>
+          <label class="edit-field-label" for="edit-progress">Progress</label>
+          <input id="edit-progress" type="number" min="0" class="edit-field-input" value="${state.progress ?? 0}"/>
+        </div>
+        <div>
+          <label class="edit-field-label" for="edit-started-at">${esc(mCfg.startedLabel || "Started")}</label>
+          <input id="edit-started-at" type="date" class="edit-field-input" value="${esc(state.started_at || "")}"/>
+        </div>
+      </div>` : ""}
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+        <div>
+          <label class="edit-field-label" for="edit-creators">${creatorLabel}</label>
+          <input id="edit-creators" class="edit-field-input" placeholder="Comma separated" value="${esc((state.creators || []).join(", "))}"/>
+        </div>
+        <div>
+          <label class="edit-field-label" for="edit-genres">Genres</label>
+          <input id="edit-genres" class="edit-field-input" placeholder="Drama, Sci-Fi" value="${esc((state.genres || []).join(", "))}"/>
+        </div>
+      </div>
+      <div class="mb-2.5">
+        <label class="edit-field-label" for="edit-overview">${overviewLabel}</label>
+        <textarea id="edit-overview" rows="2" class="edit-field-input" placeholder="Short summary">${esc(state.overview || "")}</textarea>
+      </div>
+      <div class="mb-2.5">
+        <label class="edit-field-label" for="edit-notes">Notes</label>
+        <textarea id="edit-notes" rows="2" class="edit-field-input" placeholder="Personal notes">${esc(state.notes || "")}</textarea>
+      </div>
+      <details class="edit-details-toggle">
+        <summary>External IDs &amp; Poster</summary>
+        <div class="edit-details-inner">
+          <div class="grid grid-cols-3 gap-2 mb-2.5">
+            <div>
+              <label class="edit-field-label" for="edit-ext-imdb">IMDb</label>
+              <input id="edit-ext-imdb" class="edit-field-input text-xs" placeholder="tt..." value="${esc(ext.imdb || "")}"/>
+            </div>
+            <div>
+              <label class="edit-field-label" for="edit-ext-tmdb">TMDB</label>
+              <input id="edit-ext-tmdb" class="edit-field-input text-xs" placeholder="ID" value="${esc(ext.tmdb || "")}"/>
+            </div>
+            <div>
+              <label class="edit-field-label" for="edit-ext-simkl">Simkl</label>
+              <input id="edit-ext-simkl" class="edit-field-input text-xs" placeholder="ID" value="${esc(ext.simkl || "")}"/>
+            </div>
+          </div>
+          <div class="mb-2.5">
+            <label class="edit-field-label" for="edit-poster-url">Poster URL</label>
+            <input id="edit-poster-url" class="edit-field-input text-xs" placeholder="https://..." value="${esc(state.poster_url || "")}"/>
+          </div>
+          <label for="modal-poster-file" class="upload-btn py-2 text-[10px]">
+            <span class="material-symbols-outlined text-sm">upload</span>
+            <span id="modal-poster-label">${state.pendingPosterFile ? esc(state.pendingPosterFile.name) : "Upload Poster (auto-WebP)"}</span>
+          </label>
+          <input id="modal-poster-file" type="file" accept="image/jpeg,image/png,image/webp" class="hidden"/>
+          ${listCheckboxesHTML()}
+        </div>
+      </details>`;
+
+      document.getElementById("add-dynamic-fields").innerHTML = html;
+      wireDynamicFieldEvents();
+      return;
+    }
+
     // Category selector in Custom Manual Entry mode or general Add flow (Home / All Library)
     if (showCatSelector) {
       html += `
-      <div class="mb-4">
-        <label class="field-label">Media Type</label>
-        <select id="add-category-select" class="field-input text-sm">
+      <div class="mb-3">
+        <label class="edit-field-label">Media Type</label>
+        <select id="add-category-select" class="edit-field-input">
           ${window.ARCHIVE_CATEGORIES.map((c) => `<option value="${c.slug}" ${c.slug === state.category ? "selected" : ""}>${esc(c.label)}</option>`).join("")}
         </select>
       </div>`;
     }
 
     // Title / API search input
-    if (!isEditing && !isCustom && arch.fetchable) {
+    if (!isCustom && arch.fetchable) {
       html += `
       <div class="mb-3 relative">
-        <label class="field-label">${arch.fetchByUrl ? "Link" : "Title"}</label>
-        <input id="add-title" class="field-input" placeholder="${arch.fetchByUrl ? "Paste the URL..." : "Start typing to search..."}" value="${esc(state.title || "")}" autocomplete="off"/>
+        <label class="edit-field-label">${arch.fetchByUrl ? "Link" : "Title"}</label>
+        <input id="add-title" class="edit-field-input" placeholder="${arch.fetchByUrl ? "Paste the URL..." : "Start typing to search..."}" value="${esc(state.title || "")}" autocomplete="off"/>
         <div id="add-suggestion" class="mt-2"></div>
       </div>`;
     } else {
       html += `
       <div class="mb-3">
-        <label class="field-label">${state.archetypeKey === "text" && !isCustom ? "Text" : "Title"}</label>
+        <label class="edit-field-label">${state.archetypeKey === "text" && !isCustom ? "Text" : "Title"}</label>
         ${state.archetypeKey === "text" && !isCustom
-          ? `<textarea id="add-title" rows="3" class="field-input" placeholder="Write it down...">${esc(state.title || "")}</textarea>`
-          : `<input id="add-title" class="field-input" placeholder="Title..." value="${esc(state.title || "")}"/>`}
+          ? `<textarea id="add-title" rows="3" class="edit-field-input" placeholder="Write it down...">${esc(state.title || "")}</textarea>`
+          : `<input id="add-title" class="edit-field-input" placeholder="Title..." value="${esc(state.title || "")}"/>`}
       </div>`;
     }
 
     html += statusButtonsHTML(arch);
 
-    // Full fields when editing OR in Custom Manual Entry mode
-    if (isEditing || isCustom) {
+    if (isCustom) {
       html += `
-      <div class="grid grid-cols-2 gap-3 mb-3">
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
         <div>
-          <label class="field-label">Year</label>
-          <input id="edit-year" class="field-input text-sm" placeholder="2026" value="${esc(state.year || "")}"/>
+          <label class="edit-field-label">Year</label>
+          <input id="edit-year" class="edit-field-input" placeholder="2026" value="${esc(state.year || "")}"/>
         </div>
         <div>
-          <label class="field-label">Release Date</label>
-          <input id="edit-release-date" class="field-input text-sm" placeholder="YYYY-MM-DD" value="${esc(state.release_date || "")}"/>
-        </div>
-      </div>
-      <div class="grid grid-cols-3 gap-3 mb-3">
-        <div>
-          <label class="field-label">Score (0-10)</label>
-          <input id="edit-score" type="number" min="0" max="10" step="0.5" class="field-input text-sm" placeholder="-" value="${state.score ?? ""}"/>
-        </div>
-        <div>
-          <label class="field-label">Progress</label>
-          <input id="edit-progress" type="number" min="0" class="field-input text-sm" value="${state.progress ?? 0}"/>
-        </div>
-        <div>
-          <label class="field-label">Total Units</label>
-          <input id="edit-total-units" type="number" min="0" class="field-input text-sm" placeholder="-" value="${state.total_units ?? ""}"/>
+          <label class="edit-field-label">Total Units</label>
+          <input id="edit-total-units" type="number" min="0" class="edit-field-input" placeholder="-" value="${state.total_units ?? ""}"/>
         </div>
       </div>
-      <div class="grid grid-cols-3 gap-3 mb-3">
-        <div>
-          <label class="field-label">Repeats</label>
-          <input id="edit-repeats" type="number" min="0" class="field-input text-sm" value="${state.repeats ?? 0}"/>
-        </div>
-        <div>
-          <label class="field-label">${esc(mCfg.startedLabel || "Started")}</label>
-          <input id="edit-started-at" type="date" class="field-input text-sm" value="${esc(state.started_at || "")}"/>
-        </div>
-        <div>
-          <label class="field-label">${esc(mCfg.completedLabel || "Finished")}</label>
-          <input id="edit-completed-at" type="date" class="field-input text-sm" value="${esc(state.completed_at || "")}"/>
-        </div>
+      <div class="mb-2.5">
+        <label class="edit-field-label">Notes</label>
+        <textarea id="edit-notes" rows="2" class="edit-field-input" placeholder="Personal notes...">${esc(state.notes || "")}</textarea>
       </div>
-      <div class="mb-3">
-        <label class="field-label">Overview</label>
-        <textarea id="edit-overview" rows="2" class="field-input text-sm" placeholder="Synopsis or summary...">${esc(state.overview || "")}</textarea>
-      </div>
-      <div class="grid grid-cols-2 gap-3 mb-3">
-        <div>
-          <label class="field-label">Genres (comma-sep)</label>
-          <input id="edit-genres" class="field-input text-sm" placeholder="Sci-Fi, Drama" value="${esc((state.genres || []).join(", "))}"/>
-        </div>
-        <div>
-          <label class="field-label">Creators (comma-sep)</label>
-          <input id="edit-creators" class="field-input text-sm" placeholder="Director / Author / Studio" value="${esc((state.creators || []).join(", "))}"/>
-        </div>
-      </div>
-      <div class="mb-3">
-        <label class="field-label">Notes</label>
-        <textarea id="edit-notes" rows="2" class="field-input text-sm" placeholder="Personal notes...">${esc(state.notes || "")}</textarea>
-      </div>
-      <div class="mb-4">
-        <label class="field-label">${isEditing ? "Change Poster (JPG / PNG / WebP)" : "Poster Upload (optional)"}</label>
-        <label for="modal-poster-file" class="upload-btn">
-          <span class="material-symbols-outlined text-base">upload</span>
-          <span id="modal-poster-label">${state.pendingPosterFile ? esc(state.pendingPosterFile.name) : "Select image (auto-WebP)"}</span>
+      <div class="mb-2.5">
+        <label for="modal-poster-file" class="upload-btn py-2 text-[10px]">
+          <span class="material-symbols-outlined text-sm">upload</span>
+          <span id="modal-poster-label">${state.pendingPosterFile ? esc(state.pendingPosterFile.name) : "Upload Poster (optional)"}</span>
         </label>
         <input id="modal-poster-file" type="file" accept="image/jpeg,image/png,image/webp" class="hidden"/>
       </div>`;
@@ -365,16 +443,16 @@ window.ArchiveUI = (function () {
     } else {
       const dateField = arch.dateField(state.status);
       if (dateField) {
-        html += `<div class="mb-4"><label class="field-label">${dateField.label}</label><div id="add-date-picker" class="relative"></div></div>`;
+        html += `<div class="mb-3"><label class="edit-field-label">${dateField.label}</label><div id="add-date-picker" class="relative"></div></div>`;
       }
       html += listCheckboxesHTML();
       if (arch.log && arch.log.enabled) {
-        html += `<div class="mb-4"><label class="field-label">Notes</label><textarea id="add-note" rows="2" class="field-input" placeholder="Whatever's on your mind...">${esc(state.notes || "")}</textarea></div>`;
+        html += `<div class="mb-3"><label class="edit-field-label">Notes</label><textarea id="add-note" rows="2" class="edit-field-input" placeholder="Whatever's on your mind...">${esc(state.notes || "")}</textarea></div>`;
       }
     }
 
     document.getElementById("add-dynamic-fields").innerHTML = html;
-    if (!isEditing && !isCustom) {
+    if (!isCustom) {
       const dateField = arch.dateField(state.status);
       if (dateField) window.ArchiveDatePicker.attach("add-date-picker", state.date, (val) => (state.date = val));
     }
@@ -537,6 +615,7 @@ window.ArchiveUI = (function () {
     }
 
     document.getElementById("add-note")?.addEventListener("input", (e) => (state.notes = e.target.value));
+    document.getElementById("edit-status-select")?.addEventListener("change", (e) => (state.status = e.target.value));
     document.getElementById("edit-year")?.addEventListener("input", (e) => (state.year = e.target.value));
     document.getElementById("edit-release-date")?.addEventListener("input", (e) => (state.release_date = e.target.value));
     document.getElementById("edit-score")?.addEventListener("input", (e) => (state.score = e.target.value));
@@ -548,6 +627,22 @@ window.ArchiveUI = (function () {
     document.getElementById("edit-overview")?.addEventListener("input", (e) => (state.overview = e.target.value));
     document.getElementById("edit-notes")?.addEventListener("input", (e) => (state.notes = e.target.value));
     document.getElementById("edit-source-url")?.addEventListener("input", (e) => (state.source_url = e.target.value));
+    document.getElementById("edit-poster-url")?.addEventListener("input", (e) => (state.poster_url = e.target.value.trim()));
+    document.getElementById("edit-ext-imdb")?.addEventListener("input", (e) => {
+      state.external_ids = { ...(state.external_ids || {}) };
+      const v = e.target.value.trim();
+      if (v) state.external_ids.imdb = v; else delete state.external_ids.imdb;
+    });
+    document.getElementById("edit-ext-tmdb")?.addEventListener("input", (e) => {
+      state.external_ids = { ...(state.external_ids || {}) };
+      const v = e.target.value.trim();
+      if (v) state.external_ids.tmdb = v; else delete state.external_ids.tmdb;
+    });
+    document.getElementById("edit-ext-simkl")?.addEventListener("input", (e) => {
+      state.external_ids = { ...(state.external_ids || {}) };
+      const v = e.target.value.trim();
+      if (v) state.external_ids.simkl = v; else delete state.external_ids.simkl;
+    });
     document.getElementById("edit-genres")?.addEventListener("input", (e) => {
       state.genres = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
     });
@@ -637,8 +732,8 @@ window.ArchiveUI = (function () {
     cachedLists = await window.ArchiveAPI.fetchLists();
     const modal = document.getElementById("add-modal");
     const cat = categoryFor(categorySlug || itemData.category) || window.ARCHIVE_CATEGORIES[0];
-    document.getElementById("add-modal-title").textContent = "Edit Metadata & Tracking";
-    document.getElementById("add-submit").textContent = "Save changes";
+    document.getElementById("add-modal-title").textContent = cat.slug === "movies" ? "Edit Movie" : "Edit";
+    document.getElementById("add-submit").textContent = "Save";
     const delBtn = document.getElementById("add-delete-btn");
     delBtn.classList.remove("hidden");
     delBtn.dataset.armed = "";
@@ -690,6 +785,7 @@ window.ArchiveUI = (function () {
   function wireModal() {
     const modal = document.getElementById("add-modal");
     document.getElementById("add-modal-close").addEventListener("click", closeAddModal);
+    document.getElementById("add-cancel-btn")?.addEventListener("click", closeAddModal);
     modal.addEventListener("click", (e) => { if (e.target === modal) closeAddModal(); });
 
     document.getElementById("toggle-custom-entry").addEventListener("click", () => {

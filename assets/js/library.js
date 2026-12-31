@@ -27,8 +27,7 @@ function posterImgHTML(item, cat, color, iconClass = "text-3xl") {
   const src = window.ArchiveAPI.getPosterObjectUrlSync(item);
   const fallback = normPoster(item.poster_url || "");
   if (src || item.poster_drive_id || fallback) {
-    const fitClass = shouldContainCover(cat, item) ? "object-contain" : "object-cover";
-    return `<img src="${ArchiveUI.esc(src || fallback)}" data-poster-drive-id="${ArchiveUI.esc(item.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(fallback)}" data-poster-title="${ArchiveUI.esc(item.title || "")}" referrerpolicy="no-referrer" loading="lazy" decoding="async" class="w-full h-full ${fitClass}" alt=""/>`;
+    return `<img src="${ArchiveUI.esc(src || fallback)}" data-poster-drive-id="${ArchiveUI.esc(item.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(fallback)}" data-poster-title="${ArchiveUI.esc(item.title || "")}" referrerpolicy="no-referrer" loading="lazy" decoding="async" class="w-full h-full object-cover" alt=""/>`;
   }
   return `<div class="poster-placeholder"><span>${ArchiveUI.esc(item.title || cat?.label || "UNTITLED")}</span></div>`;
 }
@@ -667,10 +666,10 @@ function cardStatusLabel(item, cat) {
 
 function posterCardHTML(item, cat, color) {
   const lbl = cardStatusLabel(item, cat);
-  const contain = shouldContainCover(cat, item);
+  const ratioClass = window.getMediaAspectRatio(item.media_type || cat?.slug).className;
   return `
   <a href="/library/${cat.slug}/${item.slug}" class="poster-card-sharp">
-    <div class="art ${contain ? "art-contain" : "art-fallback"}" style="${contain ? "background-color:#131313;" : `background-color:${color}22;`}">
+    <div class="art ${ratioClass} art-fallback" style="background-color:${color}22;">
       ${posterImgHTML(item, cat, color, "text-3xl")}
     </div>
     <div class="p-2">
@@ -685,9 +684,10 @@ function posterCardHTML(item, cat, color) {
 
 function horizontalCardHTML(item, cat, color) {
   const lbl = cardStatusLabel(item, cat);
+  const ratioClass = window.getMediaAspectRatio(item.media_type || cat?.slug).className;
   return `
   <a href="/library/${cat.slug}/${item.slug}" class="horizontal-card-sharp">
-    <div class="art art-fallback" style="background-color:${color}22;">
+    <div class="art ${ratioClass} art-fallback" style="background-color:#000;">
       ${posterImgHTML(item, cat, color, "text-3xl")}
     </div>
     <div class="p-2.5">
@@ -892,8 +892,174 @@ function tvSeasonsHTML(data) {
     </section>`;
 }
 
+let moviePopoverCleanup = null;
+
+function closeMoviePopover() {
+  document.getElementById("movie-status-popover")?.remove();
+  if (moviePopoverCleanup) {
+    moviePopoverCleanup();
+    moviePopoverCleanup = null;
+  }
+}
+
+function formatMovieDate(raw) {
+  if (!raw) return "";
+  const str = String(raw).trim();
+  if (!str) return "";
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(str) ? new Date(`${str}T00:00:00`) : new Date(str);
+  if (!Number.isFinite(parsed.getTime())) return "";
+  return parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function movieThoughtHTML(log) {
+  const when = formatMovieDate(log.log_date || log.created_at);
+  return `<div class="movie-thought-card"><div class="log-meta">${ArchiveUI.esc(when)}</div><p class="font-body-md text-primary text-sm mt-1">${ArchiveUI.esc(log.note)}</p></div>`;
+}
+
+function renderMovieDetail(root, data, cat, color, arch, logs) {
+  closeMoviePopover();
+
+  const mediaKey = "movie";
+  const allowedStatuses = window.getAllowedStatuses(mediaKey);
+  const statusNorm = window.ArchiveConfigHelpers.normalizeStatus(data.status);
+  const statusLbl = window.getStatusLabel(mediaKey, statusNorm);
+  const displayYear = data.year || (data.release_date ? String(data.release_date).slice(0, 4) : "");
+  const watchedDateRaw = statusNorm !== "future" ? (data.completed_at || data.last_watched_at || "") : "";
+  const watchedDateText = formatMovieDate(watchedDateRaw);
+  const directorText = Array.isArray(data.creators) && data.creators.length ? data.creators.join(", ") : "";
+  const runtimeText = data.total_units ? `${data.total_units} min` : "";
+  const genresText = Array.isArray(data.genres) && data.genres.length ? data.genres.join(", ") : "";
+  const synopsisText = String(data.overview || data.metadata?.description || "").trim();
+  const hasFactLines = Boolean(directorText || runtimeText || genresText);
+
+  root.innerHTML = `
+    <div class="movie-detail-wrap">
+      <div class="movie-hero">
+        <div class="movie-poster-frame aspect-ratio-2-3">
+          ${posterImgHTML(data, cat, color, "text-4xl")}
+          ${ArchiveUI.posterEditButtonHTML()}
+        </div>
+        <div class="movie-info-col">
+          <div class="movie-title-row">
+            <h1 class="movie-title">${ArchiveUI.esc(data.title)}${displayYear ? ` <span class="movie-year">(${ArchiveUI.esc(displayYear)})</span>` : ""}</h1>
+            <button type="button" id="movie-edit-trigger" class="movie-edit-btn js-open-edit" aria-label="Edit">
+              <span class="material-symbols-outlined">edit</span>
+              <span>Edit</span>
+            </button>
+          </div>
+          <div class="movie-status-row">
+            <div class="movie-status-wrap">
+              <button type="button" id="movie-status-btn" class="movie-status-btn" aria-haspopup="menu" aria-expanded="false">
+                <span>${ArchiveUI.esc(statusLbl)}</span>
+                <span class="material-symbols-outlined">expand_more</span>
+              </button>
+            </div>
+            ${watchedDateText ? `<span class="movie-watched-date">${ArchiveUI.esc(watchedDateText)}</span>` : ""}
+          </div>
+          ${(hasFactLines || synopsisText) ? `
+          <div class="movie-meta-box">
+            ${hasFactLines ? `
+            <div class="movie-meta-facts">
+              ${directorText ? `<div class="movie-meta-line"><span class="movie-meta-key">Director</span>${ArchiveUI.esc(directorText)}</div>` : ""}
+              ${runtimeText ? `<div class="movie-meta-line"><span class="movie-meta-key">Runtime</span>${ArchiveUI.esc(runtimeText)}</div>` : ""}
+              ${genresText ? `<div class="movie-meta-line"><span class="movie-meta-key">Genres</span>${ArchiveUI.esc(genresText)}</div>` : ""}
+            </div>` : ""}
+            ${synopsisText ? `<p class="movie-synopsis movie-synopsis-desktop">${ArchiveUI.esc(synopsisText)}</p>` : ""}
+          </div>` : ""}
+        </div>
+      </div>
+
+      ${synopsisText ? `<div class="movie-meta-box movie-synopsis-mobile"><p class="movie-synopsis">${ArchiveUI.esc(synopsisText)}</p></div>` : ""}
+
+      ${data.notes ? `<div class="movie-note-box"><div class="movie-meta-key mb-1">Notes</div><p class="font-body-md text-primary text-sm whitespace-pre-wrap">${ArchiveUI.esc(data.notes)}</p></div>` : ""}
+
+      <section class="movie-thoughts-section">
+        <div class="movie-thoughts-head">
+          <h3 class="font-headline-md text-primary uppercase text-base">Thoughts</h3>
+          ${ArchiveUI.addLogButtonHTML()}
+        </div>
+        <div class="movie-thoughts-box">
+          <div id="log-list">${logs.length ? logs.map(movieThoughtHTML).join("") : `<div class="movie-thoughts-empty">NO THOUGHTS YET</div>`}</div>
+        </div>
+      </section>
+    </div>
+  `;
+
+  window.ArchiveAPI.hydratePostersIn(root);
+  window.onArchiveLogAdded = () => renderItem(cat.slug, data.slug);
+  window.onArchiveItemAdded = () => renderItem(cat.slug, data.slug);
+  ArchiveUI.wireAddLogButton(data.id, arch.log);
+  ArchiveUI.wireEditButton(data, cat.slug);
+  ArchiveUI.wirePosterEdit(data.id, () => renderItem(cat.slug, data.slug));
+
+  const statusBtn = document.getElementById("movie-status-btn");
+  statusBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const existing = document.getElementById("movie-status-popover");
+    if (existing) {
+      closeMoviePopover();
+      statusBtn.setAttribute("aria-expanded", "false");
+      return;
+    }
+
+    const popover = document.createElement("div");
+    popover.id = "movie-status-popover";
+    popover.className = "movie-status-popover";
+    popover.setAttribute("role", "menu");
+    popover.innerHTML = allowedStatuses.map((s) =>
+      `<button type="button" role="menuitem" class="movie-popover-opt ${s.value === statusNorm ? "active" : ""}" data-status="${s.value}">${ArchiveUI.esc(s.label)}</button>`
+    ).join("")
+      + `<div class="movie-popover-divider"></div>`
+      + `<button type="button" role="menuitem" class="movie-popover-opt danger" data-action="remove">Remove</button>`;
+
+    statusBtn.parentElement.appendChild(popover);
+    statusBtn.setAttribute("aria-expanded", "true");
+
+    const onOutside = (ev) => {
+      if (!popover.contains(ev.target) && ev.target !== statusBtn && !statusBtn.contains(ev.target)) {
+        closeMoviePopover();
+        statusBtn.setAttribute("aria-expanded", "false");
+      }
+    };
+    const onEsc = (ev) => {
+      if (ev.key === "Escape") {
+        closeMoviePopover();
+        statusBtn.setAttribute("aria-expanded", "false");
+      }
+    };
+    document.addEventListener("click", onOutside);
+    document.addEventListener("keydown", onEsc);
+    moviePopoverCleanup = () => {
+      document.removeEventListener("click", onOutside);
+      document.removeEventListener("keydown", onEsc);
+    };
+
+    popover.querySelectorAll("button").forEach((opt) => {
+      opt.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        if (opt.dataset.action === "remove") {
+          if (!opt.dataset.armed) {
+            opt.dataset.armed = "1";
+            opt.textContent = "Confirm Remove?";
+            return;
+          }
+          closeMoviePopover();
+          await window.ArchiveAPI.deleteItem(data.id);
+          window.location.href = `/library/${cat.slug}`;
+          return;
+        }
+        closeMoviePopover();
+        statusBtn.setAttribute("aria-expanded", "false");
+        await window.ArchiveAPI.updateItem(data.id, { status: opt.dataset.status });
+        renderItem(cat.slug, data.slug);
+      });
+    });
+  });
+}
+
 async function renderItem(category, itemSlug) {
   closeFilterDrawer();
+  closeMoviePopover();
   currentFilterScope = null;
   ArchiveUI.setFilterToggleHandler(null);
 
@@ -918,6 +1084,11 @@ async function renderItem(category, itemSlug) {
     window.ArchiveAPI.fetchLists(),
   ]);
 
+  if (category === "movies" || data.media_type === "movie") {
+    renderMovieDetail(root, data, cat, color, arch, logs);
+    return;
+  }
+
   const mediaKey = data.media_type || cat.slug;
   const allowedStatuses = window.getAllowedStatuses(mediaKey);
   const statusLbl = window.getStatusLabel(mediaKey, data.status);
@@ -927,15 +1098,15 @@ async function renderItem(category, itemSlug) {
   const isRestricted = mediaKey === "movie" || mediaKey === "movies" || mediaKey === "video" || mediaKey === "youtube";
 
   const isHorizontal = arch.gridStyle === "horizontal";
-  const isContain = shouldContainCover(cat, data);
-  const frameBg = isHorizontal ? "background-color:#000;" : (isContain ? "background-color:#131313;" : `background-color:${color}22;`);
+  const ratioClass = window.getMediaAspectRatio(mediaKey).className;
+  const frameBg = isHorizontal ? "background-color:#000;" : `background-color:${color}22;`;
 
   root.innerHTML = `
     <div class="flex items-center justify-end mb-4">
       <div id="item-edit"></div>
     </div>
-    <div class="flex flex-row gap-4 mb-6">
-      <div class="poster-frame curved-card ${isHorizontal ? "w-44 md:w-64 aspect-video" : "w-28 md:w-36 aspect-[2/3]"} ${isContain ? "art-contain" : "art-fallback"} shrink-0 flex items-center justify-center overflow-hidden" style="${frameBg}">
+    <div class="flex flex-row items-start gap-4 mb-6">
+      <div class="poster-frame curved-card ${isHorizontal ? "w-44 md:w-64" : "w-28 md:w-36"} ${ratioClass} art-fallback shrink-0 flex items-center justify-center overflow-hidden" style="${frameBg}">
         ${posterImgHTML(data, cat, color, "text-4xl")}
         ${ArchiveUI.posterEditButtonHTML()}
       </div>
