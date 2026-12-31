@@ -16,11 +16,19 @@ function normPoster(raw) {
   return window.ArchiveAPI?.normalizePosterUrl ? window.ArchiveAPI.normalizePosterUrl(raw) : (raw || "");
 }
 
+function shouldContainCover(cat, item) {
+  const slug = String(cat?.slug || item?.category || "").toLowerCase();
+  const type = String(item?.media_type || cat?.mediaType || "").toLowerCase();
+  return ["youtube", "books", "manga", "comics", "games", "boardgames"].includes(slug)
+    || ["video", "youtube", "book", "manga", "comic", "game", "boardgame"].includes(type);
+}
+
 function posterImgHTML(item, cat, color, iconClass = "text-3xl") {
   const src = window.ArchiveAPI.getPosterObjectUrlSync(item);
   const fallback = normPoster(item.poster_url || "");
   if (src || item.poster_drive_id || fallback) {
-    return `<img src="${ArchiveUI.esc(src || fallback)}" data-poster-drive-id="${ArchiveUI.esc(item.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(fallback)}" data-poster-title="${ArchiveUI.esc(item.title || "")}" referrerpolicy="no-referrer" loading="lazy" decoding="async" class="w-full h-full object-cover" alt=""/>`;
+    const fitClass = shouldContainCover(cat, item) ? "object-contain" : "object-cover";
+    return `<img src="${ArchiveUI.esc(src || fallback)}" data-poster-drive-id="${ArchiveUI.esc(item.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(fallback)}" data-poster-title="${ArchiveUI.esc(item.title || "")}" referrerpolicy="no-referrer" loading="lazy" decoding="async" class="w-full h-full ${fitClass}" alt=""/>`;
   }
   return `<div class="poster-placeholder"><span>${ArchiveUI.esc(item.title || cat?.label || "UNTITLED")}</span></div>`;
 }
@@ -659,9 +667,10 @@ function cardStatusLabel(item, cat) {
 
 function posterCardHTML(item, cat, color) {
   const lbl = cardStatusLabel(item, cat);
+  const contain = shouldContainCover(cat, item);
   return `
   <a href="/library/${cat.slug}/${item.slug}" class="poster-card-sharp">
-    <div class="art art-fallback" style="background-color:${color}22;">
+    <div class="art ${contain ? "art-contain" : "art-fallback"}" style="${contain ? "background-color:#131313;" : `background-color:${color}22;`}">
       ${posterImgHTML(item, cat, color, "text-3xl")}
     </div>
     <div class="p-2">
@@ -917,12 +926,16 @@ async function renderItem(category, itemSlug) {
   const overview = data.overview || data.metadata?.description || "";
   const isRestricted = mediaKey === "movie" || mediaKey === "movies" || mediaKey === "video" || mediaKey === "youtube";
 
+  const isHorizontal = arch.gridStyle === "horizontal";
+  const isContain = shouldContainCover(cat, data);
+  const frameBg = isHorizontal ? "background-color:#000;" : (isContain ? "background-color:#131313;" : `background-color:${color}22;`);
+
   root.innerHTML = `
     <div class="flex items-center justify-end mb-4">
       <div id="item-edit"></div>
     </div>
     <div class="flex flex-row gap-4 mb-6">
-      <div class="poster-frame curved-card ${arch.gridStyle === "horizontal" ? "w-40 aspect-video" : "w-28 aspect-[2/3]"} art-fallback shrink-0 flex items-center justify-center overflow-hidden" style="background-color:${color}22;">
+      <div class="poster-frame curved-card ${isHorizontal ? "w-44 md:w-64 aspect-video" : "w-28 md:w-36 aspect-[2/3]"} ${isContain ? "art-contain" : "art-fallback"} shrink-0 flex items-center justify-center overflow-hidden" style="${frameBg}">
         ${posterImgHTML(data, cat, color, "text-4xl")}
         ${ArchiveUI.posterEditButtonHTML()}
       </div>
@@ -1070,7 +1083,7 @@ function wireKeyboardShortcuts() {
     if (e.key !== "Backspace" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
 
     const segs = pathSegments();
-    if (segs.length !== 1) return;
+    if (segs.length !== 1 && segs.length !== 2) return;
 
     const target = e.target;
     const tag = target?.tagName?.toLowerCase() || "";
@@ -1083,6 +1096,24 @@ function wireKeyboardShortcuts() {
     if (search && !search.classList.contains("hidden")) return;
 
     e.preventDefault();
+    if (segs.length === 2) {
+      const params = new URLSearchParams(window.location.search);
+      const cameFromHome = params.get("from") === "home" || (() => {
+        try {
+          if (!document.referrer) return false;
+          const ref = new URL(document.referrer);
+          return ref.origin === window.location.origin && (ref.pathname === "/" || ref.pathname === "/index.html");
+        } catch {
+          return false;
+        }
+      })();
+      if (cameFromHome) {
+        window.location.href = "/";
+      } else {
+        window.location.href = `/library/${encodeURIComponent(segs[0])}`;
+      }
+      return;
+    }
     window.location.href = "/library";
   });
 

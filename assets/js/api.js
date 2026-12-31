@@ -86,7 +86,13 @@ window.ArchiveAPI = (function () {
     if (!clean) return "";
     if (/^blob:/i.test(clean) || /^data:/i.test(clean)) return clean;
     if (/^https?:\/\//i.test(clean)) {
-      return /^http:\/\/localhost/i.test(clean) ? clean : clean.replace(/^http:\/\//i, "https://");
+      const secure = /^http:\/\/localhost/i.test(clean) ? clean : clean.replace(/^http:\/\//i, "https://");
+      // Prefer true 16:9 maxresdefault.jpg over 4:3 letterboxed hqdefault/sddefault
+      const ytMatch = secure.match(/^https:\/\/(?:i\.ytimg\.com|img\.youtube\.com)\/vi\/([A-Za-z0-9_-]{11})\/(?:hqdefault|sddefault|default)\.jpg(\?.*)?$/i);
+      if (ytMatch) {
+        return `https://i.ytimg.com/vi/${ytMatch[1]}/maxresdefault.jpg${ytMatch[2] || ""}`;
+      }
+      return secure;
     }
     const stripped = clean.replace(/^\/+/, "").replace(/\.(jpg|jpeg|webp|png)$/i, "").replace(/_(m|ca|w)$/i, "");
     if (/^[a-z0-9/_-]+$/i.test(stripped) && stripped.length >= 4) {
@@ -508,8 +514,27 @@ window.ArchiveAPI = (function () {
     img.setAttribute("referrerpolicy", "no-referrer");
     if (!img.getAttribute("loading")) img.setAttribute("loading", "lazy");
 
+    const swapToYtMq = () => {
+      const current = img.currentSrc || img.getAttribute("src") || "";
+      const match = current.match(/^https:\/\/(?:i\.ytimg\.com|img\.youtube\.com)\/vi\/([A-Za-z0-9_-]{11})\/(?:maxresdefault|hqdefault|sddefault)\.jpg(\?.*)?$/i);
+      if (match && !img.dataset.ytMqRetried) {
+        img.dataset.ytMqRetried = "1";
+        img.src = `https://i.ytimg.com/vi/${match[1]}/mqdefault.jpg${match[2] || ""}`;
+        return true;
+      }
+      return false;
+    };
+
+    img.addEventListener("load", () => {
+      const current = img.currentSrc || img.getAttribute("src") || "";
+      if (/maxresdefault\.jpg/i.test(current) && img.naturalWidth > 0 && img.naturalWidth <= 120 && img.naturalHeight <= 90) {
+        swapToYtMq();
+      }
+    });
+
     img.addEventListener("error", () => {
       const current = img.currentSrc || img.getAttribute("src") || "";
+      if (swapToYtMq()) return;
       if (!img.dataset.simklRetried && /simkl\.in\/posters\/.+_m\.jpg(\?.*)?$/i.test(current)) {
         img.dataset.simklRetried = "1";
         img.src = current.replace(/_m\.jpg(\?.*)?$/i, "_ca.jpg$1");

@@ -373,45 +373,45 @@ body::before {
 }
 .integ-divider{ border-top:2px solid #353534; margin:14px 0; }
 
-/* ===== Home Dynamic Bento Wall (text-free, sharp edges, dense packing) ===== */
+/* ===== Home Dynamic Bento Wall (text-free, sharp edges, zero-crop dense masonry) ===== */
 .bento-wall{
-  container-type: inline-size;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  grid-auto-rows: calc((100cqi - 30px) / 6);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 4px;
   grid-auto-flow: dense;
+  align-items: start;
   gap: 6px;
 }
 @media (min-width: 640px){
   .bento-wall{
-    grid-template-columns: repeat(8, minmax(0, 1fr));
-    grid-auto-rows: calc((100cqi - 56px) / 8);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 8px;
   }
 }
 @media (min-width: 1024px){
   .bento-wall{
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    grid-auto-rows: calc((100cqi - 110px) / 12);
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+@media (min-width: 1440px){
+  .bento-wall{
+    grid-template-columns: repeat(8, minmax(0, 1fr));
     gap: 10px;
   }
 }
 
 .bento-tile{
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   width: 100%;
-  height: 100%;
   padding: 0;
   margin: 0;
   border: 2px solid #000;
   border-radius: 0;
-  background-color: #1c1b1b;
+  background-color: #131313;
   overflow: hidden;
+  text-decoration: none;
   cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
 }
 .bento-tile:hover,
 .bento-tile:focus-visible{
@@ -421,32 +421,32 @@ body::before {
 .bento-tile img{
   display: block;
   width: 100%;
+  height: auto;
+}
+.bento-tile .material-symbols-outlined{
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
   height: 100%;
-  object-fit: cover;
+  min-height: 120px;
 }
 .bento-portrait{
-  grid-column: span 2;
-  grid-row: span 3;
+  grid-column: span 1;
 }
 .bento-square{
-  grid-column: span 2;
-  grid-row: span 2;
+  grid-column: span 1;
 }
 .bento-landscape{
-  grid-column: span 3;
-  grid-row: span 2;
+  grid-column: span 2;
+  background-color: #000;
 }
-@media (min-width: 640px) and (max-width: 1023px){
-  .bento-landscape{
-    grid-column: span 4;
-    grid-row: span 2;
-  }
-}
-@media (min-width: 1024px){
-  .bento-landscape{
-    grid-column: span 3;
-    grid-row: span 2;
-  }
+.bento-landscape img{
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background-color: #000;
 }
 
 /* ===== Neo-Brutalist Filter & Sort (Mobile Bottom Sheet / Desktop Popover) ===== */
@@ -640,6 +640,16 @@ body::before {
 .poster-card-sharp .art{
   aspect-ratio: 2/3;
 }
+.art-contain{
+  background: #131313;
+  background-image: none;
+}
+.art-contain img{
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
 .horizontal-card-sharp{
   border: 2px solid #000;
   border-radius: 0;
@@ -652,6 +662,14 @@ body::before {
 }
 .horizontal-card-sharp .art{
   aspect-ratio: 16/9;
+  background: #000;
+  background-image: none;
+}
+.horizontal-card-sharp .art img{
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 .status-pill-remove{
   border-color: #FF4D3D;

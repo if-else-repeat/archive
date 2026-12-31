@@ -64,7 +64,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 3500) {
 
 async function pickThumbnail(videoId, oembedThumb) {
   const maxres = `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
-  const hq = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const mq = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
 
   try {
     const head = await fetchWithTimeout(maxres, { method: "HEAD" }, 2200);
@@ -74,17 +74,20 @@ async function pickThumbnail(videoId, oembedThumb) {
       if (!len || len > 5000) return maxres;
     }
   } catch {
-    // Fall through to hqdefault
+    // Fall through to mqdefault (true 16:9, no 4:3 black bars)
   }
 
   try {
-    const headHq = await fetchWithTimeout(hq, { method: "HEAD" }, 2200);
-    if (headHq.ok) return hq;
+    const headMq = await fetchWithTimeout(mq, { method: "HEAD" }, 2200);
+    if (headMq.ok) return mq;
   } catch {
-    // Fall through to oEmbed thumbnail
+    // Fall through to normalized oEmbed thumbnail or mqdefault
   }
 
-  return oembedThumb || hq;
+  if (oembedThumb && /\/vi\/[^/]+\/(hqdefault|sddefault)\.jpg/i.test(oembedThumb)) {
+    return mq;
+  }
+  return oembedThumb || mq;
 }
 
 function unescapeJsonString(raw) {
