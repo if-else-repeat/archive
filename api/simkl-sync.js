@@ -117,12 +117,20 @@ function normalizeSimklEntry(entry, kind) {
     for (const s of entry.seasons) {
       const seasonNum = Number(s.number ?? 0);
       const watchedEpisodes = [];
+      const watchedAtMap = {};
+      let latestSeasonDate = null;
       if (Array.isArray(s.episodes)) {
         for (const ep of s.episodes) {
           const epNum = Number(ep?.number);
-          if (Number.isFinite(epNum) && epNum >= 1) watchedEpisodes.push(epNum);
           const epDate = isoDate(ep?.watched_at);
-          if (epDate) watchedDatesSet.add(epDate);
+          if (Number.isFinite(epNum) && epNum >= 1) {
+            watchedEpisodes.push(epNum);
+            if (epDate) watchedAtMap[String(epNum)] = epDate;
+          }
+          if (epDate) {
+            watchedDatesSet.add(epDate);
+            if (!latestSeasonDate || epDate > latestSeasonDate) latestSeasonDate = epDate;
+          }
         }
       }
       const uniqueEps = [...new Set(watchedEpisodes)].sort((a, b) => a - b);
@@ -132,6 +140,8 @@ function normalizeSimklEntry(entry, kind) {
           season_number: seasonNum,
           name: seasonNum === 0 ? "Specials" : `Season ${seasonNum}`,
           episode_count: uniqueEps.length,
+          completed_at: status === "past" ? (latestSeasonDate || lastWatched || null) : null,
+          watched_at_map: watchedAtMap,
           watched_episodes: uniqueEps,
           episodes: [],
         });

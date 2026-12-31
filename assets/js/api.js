@@ -101,16 +101,53 @@ window.ArchiveAPI = (function () {
     return clean;
   }
 
+  function localTodayStr() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
   function parseTimestampMs(raw) {
     if (!raw) return 0;
     const str = String(raw).trim();
     if (!str) return 0;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
-      const ms = Date.parse(`${str}T12:00:00Z`);
+    const dateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnly) {
+      const y = Number(dateOnly[1]);
+      const m = Number(dateOnly[2]);
+      const d = Number(dateOnly[3]);
+      const ms = new Date(y, m - 1, d, 12, 0, 0).getTime();
       return Number.isFinite(ms) ? ms : 0;
     }
     const ms = Date.parse(str);
     return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function isEpisodeAired(ep, todayStr = localTodayStr()) {
+    const air = ep?.air_date ? String(ep.air_date).trim().slice(0, 10) : "";
+    if (!air || !/^\d{4}-\d{2}-\d{2}$/.test(air)) return true;
+    return air <= todayStr;
+  }
+
+  function airedEpisodeNumbersForSeason(season, todayStr = localTodayStr()) {
+    if (!season) return [];
+    if (Array.isArray(season.episodes) && season.episodes.length) {
+      return [...new Set(
+        season.episodes
+          .filter((ep) => isEpisodeAired(ep, todayStr))
+          .map((ep) => Number(ep.episode_number))
+          .filter((n) => Number.isFinite(n) && n >= 1)
+      )].sort((a, b) => a - b);
+    }
+    const seasonAir = season.air_date ? String(season.air_date).trim().slice(0, 10) : "";
+    if (seasonAir && /^\d{4}-\d{2}-\d{2}$/.test(seasonAir) && seasonAir > todayStr) {
+      return [];
+    }
+    const count = Number(season.episode_count || 0);
+    if (!Number.isFinite(count) || count <= 0) return [];
+    return Array.from({ length: count }, (_, i) => i + 1);
   }
 
   function experienceTimestampMs(item) {
@@ -130,13 +167,28 @@ window.ArchiveAPI = (function () {
     return parseTimestampMs(item.added_at || item.created_at);
   }
 
+  function normalizeWatchedAtMap(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const [k, v] of Object.entries(raw)) {
+      const epNum = Number(k);
+      const val = typeof v === "string" ? v.trim() : "";
+      if (Number.isFinite(epNum) && epNum >= 1 && val) {
+        out[String(epNum)] = val.slice(0, 10);
+      }
+    }
+    return out;
+  }
+
   function normalizeSeasonArray(seasons) {
     if (!Array.isArray(seasons)) return [];
     return seasons.map((s) => ({
       season_number: Number(s.season_number ?? 0),
-      name: s.name || `Season ${s.season_number ?? 0}`,
+      name: s.name || (Number(s.season_number ?? 0) === 0 ? "Specials" : `Season ${s.season_number ?? 0}`),
       episode_count: Number(s.episode_count ?? (Array.isArray(s.episodes) ? s.episodes.length : 0)),
       air_date: s.air_date || null,
+      completed_at: s.completed_at || null,
+      watched_at_map: normalizeWatchedAtMap(s.watched_at_map),
       poster_url: s.poster_url || null,
       watched_episodes: Array.isArray(s.watched_episodes)
         ? [...new Set(s.watched_episodes.map(Number).filter((n) => Number.isFinite(n) && n >= 1))].sort((a, b) => a - b)
@@ -176,19 +228,23 @@ window.ArchiveAPI = (function () {
     const byNum = new Map(seasons.map((s) => [s.season_number, s]));
     const pm = rawProgressMap && typeof rawProgressMap === "object" ? rawProgressMap : {};
 
-    // Pull any watched episodes recorded inside progress_map back into seasons[]
+    // Pull any watched episodes and preserved dates recorded inside progress_map back into seasons[]
     if (pm.seasons && typeof pm.seasons === "object") {
       for (const [k, val] of Object.entries(pm.seasons)) {
         const sNum = Number(k);
         if (!Number.isFinite(sNum) || sNum < 1) continue;
         const incoming = Array.isArray(val) ? val : (Array.isArray(val?.watched) ? val.watched : []);
         const clean = [...new Set(incoming.map(Number).filter((n) => Number.isFinite(n) && n >= 1))].sort((a, b) => a - b);
+        const pmCompletedAt = !Array.isArray(val) && val?.completed_at ? String(val.completed_at).trim() : null;
+        const pmWatchedMap = !Array.isArray(val) ? normalizeWatchedAtMap(val?.watched_at_map) : {};
         if (!byNum.has(sNum)) {
           const entry = {
             season_number: sNum,
             name: `Season ${sNum}`,
             episode_count: clean.length,
             air_date: null,
+            completed_at: pmCompletedAt,
+            watched_at_map: pmWatchedMap,
             poster_url: null,
             watched_episodes: clean,
             episodes: [],
@@ -198,6 +254,8 @@ window.ArchiveAPI = (function () {
         } else {
           const target = byNum.get(sNum);
           target.watched_episodes = [...new Set([...(target.watched_episodes || []), ...clean])].sort((a, b) => a - b);
+          if (!target.completed_at && pmCompletedAt) target.completed_at = pmCompletedAt;
+          target.watched_at_map = { ...pmWatchedMap, ...(target.watched_at_map || {}) };
         }
       }
     }
@@ -210,6 +268,8 @@ window.ArchiveAPI = (function () {
           name: "Specials",
           episode_count: cleanSpec.length,
           air_date: null,
+          completed_at: null,
+          watched_at_map: {},
           poster_url: null,
           watched_episodes: cleanSpec,
           episodes: [],
@@ -224,7 +284,7 @@ window.ArchiveAPI = (function () {
 
     seasons.sort((a, b) => a.season_number - b.season_number);
 
-    // Mirror seasons[] cleanly into progress_map
+    // Mirror seasons[] cleanly into progress_map (keeping specials separate)
     const nextSeasonsMap = {};
     let specials = [];
     let episodesWatched = 0;
@@ -236,7 +296,12 @@ window.ArchiveAPI = (function () {
       if (s.season_number === 0) {
         specials = watched;
       } else if (s.season_number > 0) {
-        nextSeasonsMap[String(s.season_number)] = { watched };
+        const entry = { watched };
+        if (s.completed_at) entry.completed_at = s.completed_at;
+        if (s.watched_at_map && Object.keys(s.watched_at_map).length) {
+          entry.watched_at_map = normalizeWatchedAtMap(s.watched_at_map);
+        }
+        nextSeasonsMap[String(s.season_number)] = entry;
       }
     }
 
@@ -247,6 +312,95 @@ window.ArchiveAPI = (function () {
     };
 
     return { seasons, progressMap, episodesWatched };
+  }
+
+  function backfillWatchedEpisodes(item, todayStr = localTodayStr()) {
+    if (!item) return { seasons: [], progressMap: null, episodesWatched: 0, changed: false };
+    const mt = String(item.media_type || item.category || "").toLowerCase();
+    const isEpisodic = mt === "tv" || mt === "anime" || item.category === "tv-shows" || item.category === "anime";
+    if (!isEpisodic) return { seasons: item.seasons || [], progressMap: item.progress_map, episodesWatched: 0, changed: false };
+
+    let seasons = normalizeSeasonArray(item.seasons || []);
+    const pm = item.progress_map && typeof item.progress_map === "object"
+      ? item.progress_map
+      : { seasons: {}, specials: [], episode_notes: {} };
+    const status = normalizeStatus(item.status);
+    const totalUnits = Number(item.total_units || 0);
+    const flatProgress = Math.max(Number(item.progress || 0), Number(item.derived?.episodes_watched || 0));
+    let changed = false;
+
+    // Synthesize Season 1 if no seasons exist yet but we have total_units or flat progress
+    if (!seasons.length) {
+      const targetCount = status === "past" ? Math.max(totalUnits, flatProgress) : Math.max(totalUnits, flatProgress);
+      if (targetCount > 0 && (status === "past" || flatProgress > 0)) {
+        seasons = [{
+          season_number: 1,
+          name: "Season 1",
+          episode_count: targetCount,
+          air_date: null,
+          completed_at: status === "past" ? (item.completed_at || null) : null,
+          watched_at_map: {},
+          poster_url: null,
+          watched_episodes: [],
+          episodes: [],
+        }];
+        changed = true;
+      }
+    }
+
+    // Rule 1 & 2: Auto-tick all aired episodes in main seasons if show is Watched (past)
+    // OR if a specific main season has completed_at set. Never auto-tick Specials (season 0).
+    for (const s of seasons) {
+      if (s.season_number < 1) continue;
+      const pmSeason = pm.seasons?.[String(s.season_number)];
+      const seasonCompleted = Boolean(s.completed_at || pmSeason?.completed_at);
+      if (status === "past" || seasonCompleted) {
+        const aired = airedEpisodeNumbersForSeason(s, todayStr);
+        if (aired.length) {
+          const prevSet = new Set(s.watched_episodes || []);
+          const nextSet = new Set(prevSet);
+          for (const epNum of aired) nextSet.add(epNum);
+          if (nextSet.size !== prevSet.size) {
+            s.watched_episodes = [...nextSet].sort((a, b) => a - b);
+            changed = true;
+          }
+        }
+        if (pmSeason?.completed_at && !s.completed_at) {
+          s.completed_at = pmSeason.completed_at;
+        }
+      }
+    }
+
+    // Rule 3: Legacy flat progress (e.g. progress: 12 with empty progress_map)
+    // Distribute sequentially across main seasons (skipping unaired episodes and specials).
+    const mainSeasons = seasons.filter((s) => s.season_number >= 1).sort((a, b) => a.season_number - b.season_number);
+    const currentMainCount = mainSeasons.reduce((sum, s) => sum + (s.watched_episodes?.length || 0), 0);
+    if (status !== "past" && flatProgress > currentMainCount && mainSeasons.length) {
+      let remaining = flatProgress - currentMainCount;
+      for (const s of mainSeasons) {
+        if (remaining <= 0) break;
+        const aired = airedEpisodeNumbersForSeason(s, todayStr);
+        if (!aired.length) continue;
+        const set = new Set(s.watched_episodes || []);
+        for (const epNum of aired) {
+          if (remaining <= 0) break;
+          if (!set.has(epNum)) {
+            set.add(epNum);
+            remaining -= 1;
+            changed = true;
+          }
+        }
+        s.watched_episodes = [...set].sort((a, b) => a - b);
+      }
+    }
+
+    const synced = syncSeasonsAndProgressMap(seasons, pm);
+    return {
+      seasons: synced.seasons,
+      progressMap: synced.progressMap,
+      episodesWatched: synced.episodesWatched,
+      changed,
+    };
   }
 
   function normalizeItem(raw = {}) {
@@ -1295,7 +1449,7 @@ window.ArchiveAPI = (function () {
     const existing = all.find((i) => i.id === id);
     if (!existing) return { ok: false, error: "Item not found." };
 
-    const merged = normalizeItem({
+    let merged = normalizeItem({
       ...existing,
       ...patch,
       id: existing.id,
@@ -1304,6 +1458,22 @@ window.ArchiveAPI = (function () {
       added_at: existing.added_at,
       updated_at: new Date().toISOString(),
     });
+
+    // Bidirectional sync: flipping a TV/Anime status to Watched (past) immediately ticks all aired main-season episodes
+    const nextStatus = normalizeStatus(patch?.status ?? existing.status);
+    const transitionedToPast = patch?.status !== undefined && nextStatus === "past" && normalizeStatus(existing.status) !== "past";
+    if (transitionedToPast || options.backfillOnPast) {
+      const bf = backfillWatchedEpisodes(merged, localTodayStr());
+      if (bf.changed) {
+        merged = normalizeItem({
+          ...merged,
+          seasons: bf.seasons,
+          progress_map: bf.progressMap,
+          progress: Math.max(merged.progress || 0, bf.episodesWatched),
+          derived: { ...(merged.derived || {}), episodes_watched: bf.episodesWatched },
+        });
+      }
+    }
 
     const ok = await storePut(STORE_ITEMS, LS_ITEMS_KEY, merged);
     if (!ok) return { ok: false, error: "Local storage update failed." };
@@ -1365,7 +1535,7 @@ window.ArchiveAPI = (function () {
       item_id: itemId,
       note,
       user_id: userId(),
-      log_date: log_date || now.slice(0, 10),
+      log_date: log_date || localTodayStr(),
       created_at: now,
     };
     if (episode_no) payload.episode_no = Number(episode_no);
@@ -1384,6 +1554,24 @@ window.ArchiveAPI = (function () {
   }
 
   // ---------------- TV & Anime Seasons & Episodes tracking ----------------
+  async function hydrateEpisodeTicks(itemId) {
+    const item = await fetchItemById(itemId);
+    if (!item) return null;
+    const bf = backfillWatchedEpisodes(item, localTodayStr());
+    if (!bf.changed) return item;
+    const updated = await updateItem(
+      itemId,
+      {
+        seasons: bf.seasons,
+        progress_map: bf.progressMap,
+        progress: Math.max(item.progress || 0, bf.episodesWatched),
+        derived: { ...(item.derived || {}), episodes_watched: bf.episodesWatched },
+      },
+      { silent: true }
+    );
+    return updated?.data?.[0] || item;
+  }
+
   async function ensureTvSeasons(itemId) {
     const item = await fetchItemById(itemId);
     if (!item || (item.media_type !== "tv" && item.media_type !== "anime")) return item?.seasons || [];
@@ -1405,6 +1593,8 @@ window.ArchiveAPI = (function () {
               name: s.name || (s.season_number === 0 ? "Specials" : `Season ${s.season_number}`),
               episode_count: s.episode_count ?? 0,
               air_date: s.air_date || null,
+              completed_at: prev?.completed_at || null,
+              watched_at_map: prev?.watched_at_map || {},
               poster_url: s.poster_url || null,
               watched_episodes: prev?.watched_episodes || [],
               episodes: prev?.episodes || [],
@@ -1412,11 +1602,15 @@ window.ArchiveAPI = (function () {
           });
 
         const totalUnits = details.total_units || mergedSeasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + (s.episode_count || 0), 0);
+        const bf = backfillWatchedEpisodes({ ...item, seasons: mergedSeasons, total_units: totalUnits || item.total_units }, localTodayStr());
 
         await updateItem(
           itemId,
           {
-            seasons: mergedSeasons,
+            seasons: bf.seasons,
+            progress_map: bf.progressMap,
+            progress: Math.max(item.progress || 0, bf.episodesWatched),
+            derived: { ...(item.derived || {}), episodes_watched: bf.episodesWatched },
             total_units: totalUnits || item.total_units,
             unit_label: "ep",
             external_ids: { ...(item.external_ids || {}), ...(details.external_ids || {}) },
@@ -1426,7 +1620,7 @@ window.ArchiveAPI = (function () {
           },
           { silent: true }
         );
-        return mergedSeasons;
+        return bf.seasons;
       }
     }
 
@@ -1442,12 +1636,13 @@ window.ArchiveAPI = (function () {
             name: s.name || (s.season_number === 0 ? "Specials" : `Season ${s.season_number}`),
             episode_count: s.episode_count || s.episodes?.length || 0,
             air_date: s.air_date || prev?.air_date || null,
+            completed_at: prev?.completed_at || null,
+            watched_at_map: prev?.watched_at_map || {},
             poster_url: s.poster_url || prev?.poster_url || null,
             watched_episodes: prev?.watched_episodes || [],
             episodes: Array.isArray(s.episodes) && s.episodes.length ? s.episodes : (prev?.episodes || []),
           };
         });
-        // Preserve any watched-only season not returned by remote
         for (const prev of item.seasons || []) {
           if (!mergedSeasons.some((m) => m.season_number === prev.season_number)) {
             mergedSeasons.push(prev);
@@ -1455,12 +1650,20 @@ window.ArchiveAPI = (function () {
         }
         mergedSeasons.sort((a, b) => a.season_number - b.season_number);
         const totalUnits = mergedSeasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + (s.episode_count || 0), 0);
+        const bf = backfillWatchedEpisodes({ ...item, seasons: mergedSeasons, total_units: totalUnits || item.total_units }, localTodayStr());
         await updateItem(
           itemId,
-          { seasons: mergedSeasons, total_units: totalUnits || item.total_units, unit_label: "ep" },
+          {
+            seasons: bf.seasons,
+            progress_map: bf.progressMap,
+            progress: Math.max(item.progress || 0, bf.episodesWatched),
+            derived: { ...(item.derived || {}), episodes_watched: bf.episodesWatched },
+            total_units: totalUnits || item.total_units,
+            unit_label: "ep",
+          },
           { silent: true }
         );
-        return mergedSeasons;
+        return bf.seasons;
       }
     }
 
@@ -1501,12 +1704,24 @@ window.ArchiveAPI = (function () {
             name: seasonData.name || (targetNum === 0 ? "Specials" : `Season ${targetNum}`),
             episode_count: seasonData.episode_count ?? seasonData.episodes.length,
             air_date: seasonData.air_date || null,
+            completed_at: null,
+            watched_at_map: {},
             poster_url: seasonData.poster_url || null,
             watched_episodes: [],
             episodes: seasonData.episodes,
           });
         }
-        await updateItem(itemId, { seasons: nextSeasons }, { silent: true });
+        const bf = backfillWatchedEpisodes({ ...item, seasons: nextSeasons }, localTodayStr());
+        await updateItem(
+          itemId,
+          {
+            seasons: bf.seasons,
+            progress_map: bf.progressMap,
+            progress: Math.max(item.progress || 0, bf.episodesWatched),
+            derived: { ...(item.derived || {}), episodes_watched: bf.episodesWatched },
+          },
+          { silent: true }
+        );
         return seasonData.episodes;
       }
     }
@@ -1524,23 +1739,30 @@ window.ArchiveAPI = (function () {
     return (seasons || []).reduce((sum, s) => sum + (Array.isArray(s.watched_episodes) ? s.watched_episodes.length : 0), 0);
   }
 
-  function buildNextWatchedPatch(item, nextSeasons, didMarkWatched) {
+  function buildNextWatchedPatch(item, nextSeasons, didMarkWatched, { didUnmark = false } = {}) {
     const totalWatched = recalcTvProgress(nextSeasons);
+    const todayDate = localTodayStr();
     const todayIso = new Date().toISOString();
-    const todayDate = todayIso.slice(0, 10);
+    const normStatus = normalizeStatus(item.status);
     const patch = {
       seasons: nextSeasons,
       progress: totalWatched,
-      progress_map: item.progress_map,
+      progress_map: {
+        seasons: {},
+        specials: [],
+        episode_notes: normalizeEpisodeNotes(item.progress_map?.episode_notes),
+      },
       derived: { ...(item.derived || {}), episodes_watched: totalWatched },
     };
     if (didMarkWatched) {
       patch.last_watched_at = todayIso;
       patch.watched_dates = [...new Set([...(item.watched_dates || []), todayDate])].sort();
-      const normStatus = normalizeStatus(item.status);
       if (normStatus === "future" || normStatus === "paused") {
         patch.status = "present";
       }
+    } else if (didUnmark && normStatus === "past") {
+      // Prevent reload backfill from immediately re-ticking an episode/season the user manually unchecked
+      patch.status = "present";
     }
     return { patch, totalWatched };
   }
@@ -1550,6 +1772,7 @@ window.ArchiveAPI = (function () {
     if (!item) return null;
     const sNum = Number(seasonNumber);
     const eNum = Number(episodeNumber);
+    const todayStr = localTodayStr();
     let nowWatched = false;
     let foundSeason = false;
 
@@ -1557,14 +1780,28 @@ window.ArchiveAPI = (function () {
       if (s.season_number !== sNum) return s;
       foundSeason = true;
       const set = new Set(s.watched_episodes || []);
+      const wMap = { ...(s.watched_at_map || {}) };
       if (set.has(eNum)) {
         set.delete(eNum);
+        delete wMap[String(eNum)];
         nowWatched = false;
       } else {
         set.add(eNum);
+        if (!wMap[String(eNum)]) wMap[String(eNum)] = todayStr;
         nowWatched = true;
       }
-      return { ...s, watched_episodes: [...set].sort((a, b) => a - b) };
+      const nextWatchedList = [...set].sort((a, b) => a - b);
+      const aired = airedEpisodeNumbersForSeason(s, todayStr);
+      const allAiredWatched = aired.length > 0 && aired.every((num) => set.has(num));
+      const nextCompletedAt = nowWatched
+        ? (allAiredWatched ? (s.completed_at || todayStr) : s.completed_at || null)
+        : null;
+      return {
+        ...s,
+        watched_episodes: nextWatchedList,
+        watched_at_map: wMap,
+        completed_at: nextCompletedAt,
+      };
     });
 
     if (!foundSeason) {
@@ -1574,13 +1811,15 @@ window.ArchiveAPI = (function () {
         name: sNum === 0 ? "Specials" : `Season ${sNum}`,
         episode_count: Math.max(eNum, 1),
         air_date: null,
+        completed_at: null,
+        watched_at_map: { [String(eNum)]: todayStr },
         poster_url: null,
         watched_episodes: [eNum],
         episodes: [],
       });
     }
 
-    const { patch, totalWatched } = buildNextWatchedPatch(item, nextSeasons, nowWatched);
+    const { patch, totalWatched } = buildNextWatchedPatch(item, nextSeasons, nowWatched, { didUnmark: !nowWatched });
     await updateItem(
       itemId,
       patch,
@@ -1596,32 +1835,56 @@ window.ArchiveAPI = (function () {
     const item = await fetchItemById(itemId);
     if (!item) return null;
     const sNum = Number(seasonNumber);
+    const todayStr = localTodayStr();
     let foundSeason = false;
 
     const nextSeasons = (item.seasons || []).map((s) => {
       if (s.season_number !== sNum) return s;
       foundSeason = true;
-      if (!watched) return { ...s, watched_episodes: [] };
-      const count = (s.episodes && s.episodes.length) ? s.episodes.length : (s.episode_count || fallbackCount || 0);
-      const allNums = s.episodes && s.episodes.length
-        ? s.episodes.map((ep) => ep.episode_number)
-        : Array.from({ length: count }, (_, i) => i + 1);
-      return { ...s, watched_episodes: allNums };
+      if (!watched) {
+        return {
+          ...s,
+          watched_episodes: [],
+          completed_at: null,
+          watched_at_map: {},
+        };
+      }
+      const aired = airedEpisodeNumbersForSeason(
+        { ...s, episode_count: s.episode_count || fallbackCount || 0 },
+        todayStr
+      );
+      const prevSet = new Set(s.watched_episodes || []);
+      for (const epNum of aired) prevSet.add(epNum);
+      const wMap = { ...(s.watched_at_map || {}) };
+      for (const epNum of aired) {
+        if (!wMap[String(epNum)]) wMap[String(epNum)] = todayStr;
+      }
+      return {
+        ...s,
+        watched_episodes: [...prevSet].sort((a, b) => a - b),
+        watched_at_map: wMap,
+        completed_at: s.completed_at || todayStr,
+      };
     });
 
     if (!foundSeason && watched && fallbackCount > 0) {
+      const aired = Array.from({ length: fallbackCount }, (_, i) => i + 1);
+      const wMap = {};
+      for (const epNum of aired) wMap[String(epNum)] = todayStr;
       nextSeasons.push({
         season_number: sNum,
         name: sNum === 0 ? "Specials" : `Season ${sNum}`,
         episode_count: fallbackCount,
         air_date: null,
+        completed_at: todayStr,
+        watched_at_map: wMap,
         poster_url: null,
-        watched_episodes: Array.from({ length: fallbackCount }, (_, i) => i + 1),
+        watched_episodes: aired,
         episodes: [],
       });
     }
 
-    const { patch, totalWatched } = buildNextWatchedPatch(item, nextSeasons, Boolean(watched));
+    const { patch, totalWatched } = buildNextWatchedPatch(item, nextSeasons, Boolean(watched), { didUnmark: !watched });
     await updateItem(
       itemId,
       patch,
@@ -1993,8 +2256,12 @@ window.ArchiveAPI = (function () {
     archiveRemotePoster,
     repairAnimePosters,
     parseTimestampMs,
+    localTodayStr,
+    isEpisodeAired,
+    airedEpisodeNumbersForSeason,
     experienceTimestampMs,
     // TV & Anime tracking
+    hydrateEpisodeTicks,
     ensureTvSeasons,
     loadSeasonEpisodes,
     toggleEpisodeWatched,

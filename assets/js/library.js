@@ -139,8 +139,9 @@ function itemExperienceMs(item) {
   const parse = (raw) => {
     if (!raw) return 0;
     const str = String(raw).trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
-      const ms = Date.parse(`${str}T12:00:00Z`);
+    const dateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnly) {
+      const ms = new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]), 12, 0, 0).getTime();
       return Number.isFinite(ms) ? ms : 0;
     }
     const ms = Date.parse(str);
@@ -529,6 +530,8 @@ function folderCardHTML(cat, count, color) {
 
 async function renderFolderGrid() {
   closeFilterDrawer();
+  const edgeSlot = document.getElementById("detail-edge-slot");
+  if (edgeSlot) edgeSlot.innerHTML = "";
   ArchiveUI.setHeaderContext({ category: null, showFilter: true, addPreset: "" });
   const root = document.getElementById("library-root");
   const [counts, lists, allItems] = await Promise.all([
@@ -714,6 +717,8 @@ function infoCardHTML(item, cat, color) {
 
 async function renderRoom(slug) {
   closeFilterDrawer();
+  const edgeSlot = document.getElementById("detail-edge-slot");
+  if (edgeSlot) edgeSlot.innerHTML = "";
   const cat = window.ArchiveConfigHelpers.categoryFor(slug);
   const root = document.getElementById("library-root");
   if (!cat) {
@@ -812,7 +817,10 @@ function formatDetailDate(raw) {
   if (!raw) return "";
   const str = String(raw).trim();
   if (!str) return "";
-  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(str) ? new Date(`${str}T00:00:00`) : new Date(str);
+  const dateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const parsed = dateOnly
+    ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+    : new Date(str);
   if (!Number.isFinite(parsed.getTime())) return "";
   return parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
@@ -885,13 +893,16 @@ function buildEffectiveSeasons(data) {
   }
   const total = Number(data.total_units || 0);
   if (total > 0) {
+    const isPast = window.ArchiveConfigHelpers.normalizeStatus(data.status) === "past";
     return [{
       season_number: 1,
       name: "Season 1",
       episode_count: total,
       air_date: null,
+      completed_at: isPast ? (data.completed_at || null) : null,
+      watched_at_map: {},
       poster_url: null,
-      watched_episodes: [],
+      watched_episodes: isPast ? Array.from({ length: total }, (_, i) => i + 1) : [],
       episodes: [],
     }];
   }
@@ -924,6 +935,13 @@ function renderSeasonTrackerHTML(data) {
       </section>`;
   }
 
+  const todayStr = window.ArchiveAPI.localTodayStr ? window.ArchiveAPI.localTodayStr() : "";
+  const isAiredFn = window.ArchiveAPI.isEpisodeAired || ((ep) => {
+    const air = ep?.air_date ? String(ep.air_date).trim().slice(0, 10) : "";
+    if (!air || !/^\d{4}-\d{2}-\d{2}$/.test(air) || !todayStr) return true;
+    return air <= todayStr;
+  });
+
   const defaultSeason = seasons.find((s) => s.season_number >= 1)?.season_number ?? seasons[0].season_number;
   let activeNum = activeSeasonByItem.has(data.id) ? activeSeasonByItem.get(data.id) : defaultSeason;
   if (!seasons.some((s) => s.season_number === activeNum)) activeNum = defaultSeason;
@@ -931,6 +949,7 @@ function renderSeasonTrackerHTML(data) {
 
   const activeSeason = seasons.find((s) => s.season_number === activeNum) || seasons[0];
   const watchedSet = new Set(activeSeason.watched_episodes || []);
+  const watchedAtMap = activeSeason.watched_at_map || {};
   const episodesList = Array.isArray(activeSeason.episodes) && activeSeason.episodes.length
     ? activeSeason.episodes
     : Array.from({ length: Math.max(activeSeason.episode_count || 0, watchedSet.size) }, (_, i) => ({
@@ -939,10 +958,14 @@ function renderSeasonTrackerHTML(data) {
         air_date: null,
         runtime: null,
       }));
+  const airedNums = window.ArchiveAPI.airedEpisodeNumbersForSeason
+    ? window.ArchiveAPI.airedEpisodeNumbersForSeason({ ...activeSeason, episodes: episodesList, episode_count: episodesList.length }, todayStr)
+    : episodesList.filter((ep) => isAiredFn(ep, todayStr)).map((ep) => Number(ep.episode_number));
   const totalEp = episodesList.length || activeSeason.episode_count || 0;
-  const allWatched = totalEp > 0 && watchedSet.size >= totalEp;
+  const allAiredWatched = airedNums.length > 0 && airedNums.every((n) => watchedSet.has(n));
   const epNotes = data.progress_map?.episode_notes || {};
   const seasonLabel = activeSeason.season_number === 0 ? "Specials" : `Season ${activeSeason.season_number}`;
+  const seasonDate = activeSeason.completed_at ? formatDetailDate(activeSeason.completed_at) : "";
 
   return `
     <section class="season-section" id="tv-seasons-section">
@@ -956,10 +979,10 @@ function renderSeasonTrackerHTML(data) {
       <div class="season-head-bar">
         <div class="min-w-0 truncate">
           <span class="season-head-title">${ArchiveUI.esc(seasonLabel)}</span>
-          <span class="season-head-count">${watchedSet.size} / ${totalEp}</span>
+          <span class="season-head-count">${watchedSet.size} / ${totalEp}${seasonDate ? " / " + ArchiveUI.esc(seasonDate) : ""}</span>
         </div>
-        <button type="button" class="season-mark-btn js-season-mark-all" data-season="${activeSeason.season_number}" data-watched="${allWatched ? "0" : "1"}" data-fallback-count="${totalEp}">
-          ${allWatched ? "Unmark Season" : "Mark Season Watched"}
+        <button type="button" class="season-mark-btn js-season-mark-all ${allAiredWatched ? "is-done" : ""}" data-season="${activeSeason.season_number}" data-watched="${allAiredWatched ? "0" : "1"}" data-fallback-count="${totalEp}" title="${allAiredWatched ? "Click to unmark season" : "Mark all aired episodes watched"}">
+          ${allAiredWatched ? "Season Watched" : "Mark Season Watched"}
         </button>
       </div>
 
@@ -968,6 +991,7 @@ function renderSeasonTrackerHTML(data) {
           ? episodesList.map((ep) => {
               const epNum = Number(ep.episode_number || 0);
               const isWatched = watchedSet.has(epNum);
+              const aired = isAiredFn(ep, todayStr);
               const code = window.ArchiveAPI.episodeCode(activeSeason.season_number, epNum);
               const savedNote = epNotes[code] || "";
               const epTitle = ep.name || `Episode ${epNum}`;
@@ -975,13 +999,15 @@ function renderSeasonTrackerHTML(data) {
               const metaParts = [];
               if (ep.air_date) metaParts.push(formatDetailDate(ep.air_date) || ep.air_date);
               if (ep.runtime) metaParts.push(`${ep.runtime}m`);
+              const epWatchedDate = isWatched && watchedAtMap[String(epNum)] ? formatDetailDate(watchedAtMap[String(epNum)]) : "";
+              if (epWatchedDate && !ep.air_date) metaParts.push(`Watched ${epWatchedDate}`);
               return `
                 <div class="ep-row">
                   <button type="button" class="ep-check js-ep-toggle ${isWatched ? "checked" : ""}" data-season="${activeSeason.season_number}" data-ep="${epNum}" aria-label="Mark ${ArchiveUI.esc(code)} ${isWatched ? "unwatched" : "watched"}" aria-pressed="${isWatched}">
                     ${isWatched ? epCheckSVG() : ""}
                   </button>
                   <div class="ep-info js-ep-toggle-area" data-season="${activeSeason.season_number}" data-ep="${epNum}">
-                    <div class="ep-title-line"><span class="ep-code">${ArchiveUI.esc(eLabel)}</span>${ArchiveUI.esc(epTitle)}</div>
+                    <div class="ep-title-line"><span class="ep-code">${ArchiveUI.esc(eLabel)}</span>${ArchiveUI.esc(epTitle)}${!aired ? `<span class="ep-unaired-tag">Unaired</span>` : ""}</div>
                     ${metaParts.length ? `<div class="ep-meta-line">${ArchiveUI.esc(metaParts.join(" / "))}</div>` : ""}
                   </div>
                   <button type="button" class="ep-note-btn js-ep-note ${savedNote ? "has-note" : ""}" data-code="${ArchiveUI.esc(code)}" data-ep-title="${ArchiveUI.esc(epTitle)}" aria-label="Thought for ${ArchiveUI.esc(code)}" title="${savedNote ? "Edit episode thought" : "Add episode thought"}">
@@ -1030,7 +1056,9 @@ async function renderItem(category, itemSlug) {
 
   const cat = window.ArchiveConfigHelpers.categoryFor(category);
   const root = document.getElementById("library-root");
+  const edgeSlot = document.getElementById("detail-edge-slot");
   if (!cat) {
+    if (edgeSlot) edgeSlot.innerHTML = "";
     ArchiveUI.setHeaderContext({ category: null, showFilter: false, addPreset: "" });
     root.innerHTML = `<div class="folder-empty">ITEM NOT FOUND</div>`;
     return;
@@ -1041,8 +1069,18 @@ async function renderItem(category, itemSlug) {
   const color = window.ArchiveConfigHelpers.groupColor(cat.group);
   const arch = window.ARCHIVE_ARCHETYPES[cat.archetype];
 
-  const data = await window.ArchiveAPI.fetchItemBySlug(category, itemSlug);
-  if (!data) { root.innerHTML = `<div class="folder-empty">ITEM NOT FOUND</div>`; return; }
+  let data = await window.ArchiveAPI.fetchItemBySlug(category, itemSlug);
+  if (!data) {
+    if (edgeSlot) edgeSlot.innerHTML = "";
+    root.innerHTML = `<div class="folder-empty">ITEM NOT FOUND</div>`;
+    return;
+  }
+
+  // Hydrate / backfill aired watched episodes on load (e.g. Watched show like Dororo, season completed_at, legacy flat progress)
+  if (window.ArchiveAPI.hydrateEpisodeTicks) {
+    const hydrated = await window.ArchiveAPI.hydrateEpisodeTicks(data.id);
+    if (hydrated) data = hydrated;
+  }
 
   const logs = await window.ArchiveAPI.fetchLogs(data.id);
   const mediaKey = data.media_type || cat.slug;
@@ -1067,8 +1105,10 @@ async function renderItem(category, itemSlug) {
   const showSourceLink = Boolean(data.source_url && /^https?:\/\//i.test(data.source_url));
   const openLinkLabel = aspectKey === "youtube" || aspectKey === "youtube_short" ? "Watch on YouTube" : "Open Link";
 
+  if (edgeSlot) edgeSlot.innerHTML = ArchiveUI.edgeEditTabHTML();
+
   root.innerHTML = `
-    ${ArchiveUI.edgeEditTabHTML()}
+    ${edgeSlot ? "" : ArchiveUI.edgeEditTabHTML()}
     <div class="detail-wrap">
       <div class="detail-hero ${isLandscape ? "is-landscape" : ""}">
         <div class="detail-poster-frame ${isLandscape ? "is-landscape" : isShort ? "is-short" : ""} ${ratioClass}">
