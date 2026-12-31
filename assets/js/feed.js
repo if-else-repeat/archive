@@ -1,42 +1,91 @@
 // ============================================================
-// ARCHIVE — Feed
-// A chronological stream of everything you've archived, newest
-// first — like a personal social feed.
+// ARCHIVE: Home Dynamic Bento Wall
+// Pure visual media wall with zero text overlays.
+// Clicking any tile opens the item detail and edit modal.
 // ============================================================
 
-function postCardHTML(item, i) {
+function detectAspect(item) {
+  if (item.aspect_hint === "landscape" || item.aspect_hint === "portrait" || item.aspect_hint === "square") {
+    return item.aspect_hint;
+  }
+  const cat = String(item.category || "").toLowerCase();
+  const type = String(item.media_type || "").toLowerCase();
+  const url = String(item.source_url || "");
+  if (cat === "youtube" || type === "video" || type === "youtube" || item.source === "youtube" || /youtu\.?be/i.test(url)) {
+    return "landscape";
+  }
+  if (["music", "podcasts", "boardgames", "boardgame"].includes(cat) || ["music", "podcast", "boardgame"].includes(type)) {
+    return "square";
+  }
+  if (["movies", "tv-shows", "anime", "manga", "books", "comics", "games", "articles", "research-papers", "magazines"].includes(cat)
+    || ["movie", "tv", "anime", "manga", "book", "comic", "game"].includes(type)) {
+    return "portrait";
+  }
+  return "square";
+}
+
+function applyNaturalAspect(img, tile) {
+  if (!img || !tile || !img.naturalWidth || !img.naturalHeight) return;
+  const ratio = img.naturalWidth / img.naturalHeight;
+  let next = "portrait";
+  if (ratio >= 1.28) next = "landscape";
+  else if (ratio >= 0.85) next = "square";
+
+  tile.classList.remove("bento-portrait", "bento-square", "bento-landscape");
+  tile.classList.add(`bento-${next}`);
+}
+
+function bentoTileHTML(item) {
   const cat = window.ArchiveConfigHelpers.categoryFor(item.category);
   const color = window.ArchiveConfigHelpers.groupColor(cat ? cat.group : "watch");
-  const date = item.added_at ? new Date(item.added_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
-  const statusLbl = window.ArchiveConfigHelpers.statusLabel(item.status);
+  const aspect = detectAspect(item);
   const posterSrc = window.ArchiveAPI.getPosterObjectUrlSync(item);
-  const noteText = item.notes || item.note || "";
+  const hasImage = Boolean(posterSrc || item.poster_drive_id);
+
   return `
-  <a href="/library/${item.category}/${item.slug}" class="curved-card post-card block" style="animation-delay:${Math.min(i * 0.04, 0.4)}s">
-    <div class="post-media art-fallback" style="background-color:${color}22;">
-      ${posterSrc || item.poster_drive_id
-        ? `<img src="${posterSrc}" data-poster-drive-id="${item.poster_drive_id || ""}" data-poster-fallback="${item.poster_url || ""}" alt=""/>`
-        : `<span class="material-symbols-outlined text-5xl" style="color:${color}">${cat ? cat.icon : "bookmark"}</span>`}
-    </div>
-    <div class="p-4">
-      <div class="flex flex-wrap items-center gap-2 mb-2">
-        <span class="font-meta-mono text-[10px] uppercase px-2 py-1 rounded-full" style="background:${color};color:#0e0e0e;">${cat ? cat.label : item.category}</span>
-        <span class="font-meta-mono text-[10px] text-surface-variant uppercase">${statusLbl}</span>
-        ${item.score !== null && item.score !== undefined ? `<span class="font-meta-mono text-[10px] text-brut-yellow">${item.score}/10</span>` : ""}
-        <span class="font-meta-mono text-[10px] text-surface-variant">${date}</span>
-      </div>
-      <h3 class="font-headline-md text-primary text-lg mb-1">${ArchiveUI.esc(item.title)}</h3>
-      ${noteText ? `<p class="font-body-md text-surface-variant text-sm line-clamp-2">${ArchiveUI.esc(noteText)}</p>` : ""}
-    </div>
-  </a>`;
+  <button
+    type="button"
+    class="bento-tile bento-${aspect} js-bento-tile"
+    data-item-id="${ArchiveUI.esc(item.id)}"
+    aria-label="${ArchiveUI.esc(item.title || "Open item")}"
+  >${hasImage
+    ? `<img src="${ArchiveUI.esc(posterSrc)}" data-poster-drive-id="${ArchiveUI.esc(item.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(item.poster_url || "")}" loading="lazy" decoding="async" alt=""/>`
+    : `<span class="material-symbols-outlined text-3xl" style="color:${color}">${cat ? cat.icon : "bookmark"}</span>`
+  }</button>`;
 }
 
 async function renderFeed() {
   const root = document.getElementById("feed-root");
-  const items = await window.ArchiveAPI.fetchChronological();
-  root.innerHTML = items.length
-    ? items.map(postCardHTML).join("")
-    : `<div class="folder-empty">NOTHING ARCHIVED YET</div>`;
+  if (!root) return;
+
+  const items = await window.ArchiveAPI.fetchChronological(120);
+  if (!items.length) {
+    root.innerHTML = `<div class="folder-empty">NOTHING ARCHIVED YET</div>`;
+    return;
+  }
+
+  const byId = new Map(items.map((item) => [item.id, item]));
+  root.innerHTML = `<div class="bento-wall">${items.map(bentoTileHTML).join("")}</div>`;
+
+  // Refine tile orientation from loaded image dimensions so every frame fits cleanly
+  root.querySelectorAll(".bento-tile img").forEach((img) => {
+    const tile = img.closest(".bento-tile");
+    if (img.complete && img.naturalWidth > 0) {
+      applyNaturalAspect(img, tile);
+    } else {
+      img.addEventListener("load", () => applyNaturalAspect(img, tile));
+    }
+  });
+
+  root.querySelectorAll(".js-bento-tile").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = byId.get(btn.dataset.itemId);
+      if (item) {
+        window.ArchiveUI.openEditModal(item, item.category);
+      }
+    });
+  });
+
   window.ArchiveAPI.hydratePostersIn(root);
 }
 

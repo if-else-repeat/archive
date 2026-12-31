@@ -18,6 +18,8 @@ const ALLOWED_EXACT_HOSTS = new Set([
   "comicvine.gamespot.com",
   "static.comicvine.com",
   "cf.geekdo-images.com",
+  "i.ytimg.com",
+  "img.youtube.com",
 ]);
 
 const ALLOWED_SUFFIXES = [
@@ -30,6 +32,8 @@ const ALLOWED_SUFFIXES = [
   ".comicvine.com",
   ".geekdo-images.com",
   ".boardgamegeek.com",
+  ".ytimg.com",
+  ".youtube.com",
 ];
 
 const MAX_BYTES = 10 * 1024 * 1024; // 10 MB safety limit

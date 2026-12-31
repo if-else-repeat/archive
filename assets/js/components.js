@@ -353,55 +353,117 @@ window.ArchiveUI = (function () {
       }
     });
 
+    function isYouTubeLike(val) {
+      return /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(String(val || "").trim());
+    }
+
+    function applyNormalizedCandidate(norm, fallbackTitle, metaSource, box) {
+      state.title = norm.title || fallbackTitle || state.title;
+      state.original_title = norm.original_title || null;
+      state.source = norm.source || metaSource || "manual";
+      state.external_id = norm.external_id || "";
+      state.media_type = norm.media_type || cat.mediaType || cat.slug;
+      state.aspect_hint = norm.aspect_hint || (norm.source === "youtube" || norm.media_type === "video" ? "landscape" : state.aspect_hint);
+      state.source_url = norm.source_url || state.source_url || "";
+      state.year = norm.year ? String(norm.year) : "";
+      state.release_date = norm.release_date || null;
+      state.overview = norm.overview || "";
+      state.genres = norm.genres || [];
+      state.creators = norm.creators || [];
+      state.poster_url = norm.poster_url || "";
+      state.total_units = norm.total_units ?? null;
+      state.unit_label = norm.unit_label || arch.unitLabel || null;
+      state.external_ids = norm.external_ids || {};
+      state.is_manual = false;
+
+      if (titleEl) titleEl.value = state.title;
+      if (box) {
+        box.innerHTML = "";
+        if (state.source === "youtube" && state.poster_url) {
+          const preview = document.createElement("div");
+          preview.className = "mt-2 border-2 border-black bg-background";
+          const img = document.createElement("img");
+          img.src = state.poster_url;
+          img.alt = "";
+          img.className = "w-full aspect-video object-cover block";
+          preview.appendChild(img);
+          box.appendChild(preview);
+        }
+        const confirmEl = document.createElement("p");
+        confirmEl.className = "font-meta-mono text-[10px] text-brut-cyan mt-2";
+        const creatorText = state.creators?.length ? ` / ${state.creators[0]}` : "";
+        const yearText = state.year ? ` / ${state.year}` : "";
+        confirmEl.textContent = `READY: "${state.title}"${creatorText}${yearText} [${state.source.toUpperCase()}]`;
+        box.appendChild(confirmEl);
+      }
+    }
+
+    async function runMetadataLookup(rawValue) {
+      const box = document.getElementById("add-suggestion");
+      if (!box) return;
+      const trimmed = String(rawValue || "").trim();
+      const ytPaste = isYouTubeLike(trimmed);
+      if (!ytPaste && (!arch.fetchable || trimmed.length < 2)) {
+        box.innerHTML = "";
+        return;
+      }
+      box.innerHTML = `<p class="font-meta-mono text-[10px] text-surface-variant">${ytPaste ? "FETCHING YOUTUBE METADATA..." : "SEARCHING..."}</p>`;
+      const meta = await window.ArchiveAPI.fetchMetadata(ytPaste ? "youtube" : state.category, trimmed, arch.fetchByUrl || ytPaste ? trimmed : "");
+      if (!box) return;
+      if (!meta.found) {
+        const p = document.createElement("p");
+        p.className = "font-meta-mono text-[10px] text-surface-variant";
+        p.textContent = meta.warning || "NO MATCH. TRY CUSTOM ENTRY.";
+        box.innerHTML = "";
+        box.appendChild(p);
+        return;
+      }
+      const candidates = meta.candidates && meta.candidates.length ? meta.candidates : [meta];
+      // Auto-populate immediately for pasted YouTube links
+      if (ytPaste || (meta.source === "youtube" && candidates.length === 1)) {
+        const ytCat = categoryFor("youtube");
+        if (ytCat) {
+          state.category = ytCat.slug;
+          state.archetypeKey = ytCat.archetype;
+          const badge = document.getElementById("add-category-badge");
+          if (badge) badge.innerHTML = categoryBadgeHTML(ytCat);
+        }
+        const picked = candidates[0];
+        applyNormalizedCandidate(picked._normalized || picked, picked.title, meta.source, box);
+        return;
+      }
+
+      box.innerHTML = candidateListHTML(meta, cat);
+      box.querySelectorAll(".js-candidate").forEach((row) => row.addEventListener("click", () => {
+        const picked = candidates[Number(row.dataset.index)];
+        const norm = picked._normalized || {
+          title: picked.title,
+          year: picked.year,
+          overview: picked.description,
+          poster_url: picked.poster_url,
+        };
+        applyNormalizedCandidate(norm, picked.title, meta.source, box);
+      }));
+    }
+
     if (titleEl) {
       let t;
       titleEl.addEventListener("input", (e) => {
         state.title = e.target.value;
-        if (state.editingId || state.isCustomMode || !arch.fetchable) return;
+        if (state.editingId || state.isCustomMode) return;
         clearTimeout(t);
-        const box = document.getElementById("add-suggestion");
-        if (e.target.value.trim().length < 2) { if (box) box.innerHTML = ""; return; }
-        t = setTimeout(async () => {
-          if (box) box.innerHTML = `<p class="font-meta-mono text-[10px] text-surface-variant">SEARCHING...</p>`;
-          const meta = await window.ArchiveAPI.fetchMetadata(state.category, e.target.value, arch.fetchByUrl ? e.target.value : "");
-          if (!box) return;
-          if (!meta.found) {
-            const p = document.createElement("p");
-            p.className = "font-meta-mono text-[10px] text-surface-variant";
-            p.textContent = meta.warning || "NO MATCH — TRY CUSTOM ENTRY";
-            box.innerHTML = "";
-            box.appendChild(p);
-            return;
-          }
-          const candidates = meta.candidates && meta.candidates.length ? meta.candidates : [meta];
-          box.innerHTML = candidateListHTML(meta, cat);
-          box.querySelectorAll(".js-candidate").forEach((row) => row.addEventListener("click", () => {
-            const picked = candidates[Number(row.dataset.index)];
-            const norm = picked._normalized || {};
-            state.title = norm.title || picked.title || state.title;
-            state.original_title = norm.original_title || null;
-            state.source = norm.source || meta.source || "manual";
-            state.external_id = norm.external_id || "";
-            state.media_type = norm.media_type || cat.mediaType || cat.slug;
-            state.year = norm.year ? String(norm.year) : (picked.year || "");
-            state.release_date = norm.release_date || null;
-            state.overview = norm.overview || picked.description || "";
-            state.genres = norm.genres || [];
-            state.creators = norm.creators || [];
-            state.poster_url = norm.poster_url || picked.poster_url || "";
-            state.total_units = norm.total_units ?? null;
-            state.unit_label = norm.unit_label || arch.unitLabel || null;
-            state.external_ids = norm.external_ids || {};
-            state.is_manual = false;
-
-            box.innerHTML = "";
-            titleEl.value = state.title;
-            const confirmEl = document.createElement("p");
-            confirmEl.className = "font-meta-mono text-[10px] text-brut-cyan mt-2";
-            confirmEl.textContent = `USING "${state.title}"${state.year ? " · " + state.year : ""}${state.source ? " [" + state.source.toUpperCase() + "]" : ""}`;
-            box.appendChild(confirmEl);
-          }));
-        }, 350);
+        const val = e.target.value;
+        const delay = isYouTubeLike(val) ? 80 : 350;
+        t = setTimeout(() => runMetadataLookup(val), delay);
+      });
+      titleEl.addEventListener("paste", () => {
+        if (state.editingId || state.isCustomMode) return;
+        clearTimeout(t);
+        t = setTimeout(() => {
+          const val = titleEl.value;
+          state.title = val;
+          if (isYouTubeLike(val)) runMetadataLookup(val);
+        }, 20);
       });
     }
 
@@ -416,6 +478,7 @@ window.ArchiveUI = (function () {
     document.getElementById("edit-completed-at")?.addEventListener("change", (e) => (state.completed_at = e.target.value));
     document.getElementById("edit-overview")?.addEventListener("input", (e) => (state.overview = e.target.value));
     document.getElementById("edit-notes")?.addEventListener("input", (e) => (state.notes = e.target.value));
+    document.getElementById("edit-source-url")?.addEventListener("input", (e) => (state.source_url = e.target.value));
     document.getElementById("edit-genres")?.addEventListener("input", (e) => {
       state.genres = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
     });
@@ -466,6 +529,8 @@ window.ArchiveUI = (function () {
       category: cat.slug,
       archetypeKey: cat.archetype,
       media_type: cat.mediaType || cat.slug,
+      aspect_hint: "",
+      source_url: "",
       status: "future",
       title: "",
       date: "",
@@ -496,6 +561,8 @@ window.ArchiveUI = (function () {
       category: cat.slug,
       archetypeKey: cat.archetype,
       media_type: itemData.media_type || cat.mediaType || cat.slug,
+      aspect_hint: itemData.aspect_hint || "",
+      source_url: itemData.source_url || "",
       status: normalizeStatus(itemData.status),
       title: itemData.title || "",
       original_title: itemData.original_title || null,
@@ -557,7 +624,11 @@ window.ArchiveUI = (function () {
       }
       await window.ArchiveAPI.deleteItem(state.editingId);
       closeAddModal();
-      window.location.href = `/library/${state.category}`;
+      if (window.location.pathname.startsWith("/library/")) {
+        window.location.href = `/library/${state.category}`;
+      } else if (window.onArchiveItemAdded) {
+        window.onArchiveItemAdded();
+      }
     });
 
     document.getElementById("add-submit").addEventListener("click", async () => {
@@ -569,6 +640,8 @@ window.ArchiveUI = (function () {
       const item = {
         category: state.category,
         media_type: state.media_type || categoryFor(state.category)?.mediaType || state.category,
+        aspect_hint: state.aspect_hint || undefined,
+        source_url: state.source_url || "",
         source: state.isCustomMode ? "manual" : (state.source || "manual"),
         external_id: state.isCustomMode ? "" : (state.external_id || ""),
         is_manual: Boolean(state.isCustomMode || state.is_manual || state.source === "manual"),

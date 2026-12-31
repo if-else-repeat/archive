@@ -124,6 +124,17 @@ window.ArchiveAPI = (function () {
       ? raw.metadata.external_ids
       : {};
 
+    const isYouTube = raw.source === "youtube" || mediaType === "video" || cat.slug === "youtube" || /youtu\.?be/i.test(raw.source_url || "");
+    const defaultAspect = isYouTube
+      ? "landscape"
+      : (["music", "podcasts", "boardgame", "boardgames"].includes(mediaType) || ["music", "podcasts", "boardgames"].includes(cat.slug))
+      ? "square"
+      : "portrait";
+    const aspectHint = ["landscape", "portrait", "square"].includes(raw.aspect_hint)
+      ? raw.aspect_hint
+      : defaultAspect;
+    const sourceUrl = raw.source_url || raw.metadata?.source_url || "";
+
     return {
       id: raw.id || makeId("item"),
       user_id: raw.user_id || userId(),
@@ -132,6 +143,8 @@ window.ArchiveAPI = (function () {
       source: raw.source || raw.metadata?.source || (raw.is_manual ? "manual" : "manual"),
       external_id: raw.external_id !== undefined && raw.external_id !== null ? String(raw.external_id) : "",
       media_type: mediaType,
+      aspect_hint: aspectHint,
+      source_url: sourceUrl ? String(sourceUrl).trim() : "",
       title: String(raw.title || "").trim(),
       original_title: raw.original_title || null,
       release_date: raw.release_date || raw.metadata?.release_date || null,
@@ -161,6 +174,7 @@ window.ArchiveAPI = (function () {
         genres,
         creators,
         external_ids: externalIds,
+        source_url: sourceUrl ? String(sourceUrl).trim() : "",
       },
       added_at: createdAt,
       created_at: createdAt,
@@ -875,9 +889,14 @@ window.ArchiveAPI = (function () {
     return Object.keys(extra).length ? extra : null;
   }
 
+  function isYouTubeInput(val) {
+    return /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(String(val || "").trim());
+  }
+
   async function fetchMetadata(category, query, url = "") {
-    const mediaType = CATEGORY_TO_MEDIA_TYPE[category];
     const searchQuery = (query || url || "").trim();
+    const ytDetected = isYouTubeInput(searchQuery) || isYouTubeInput(url);
+    const mediaType = ytDetected ? "video" : CATEGORY_TO_MEDIA_TYPE[category];
     if (!searchQuery || !mediaType) return { found: false, results: [], candidates: [] };
 
     try {
@@ -891,7 +910,7 @@ window.ArchiveAPI = (function () {
         results,
         source: data?.source || null,
         warning: data?.warning || null,
-        detected_category: category,
+        detected_category: ytDetected ? "youtube" : category,
         candidates: results.map((r) => ({
           title: r.title,
           year: r.year ? String(r.year) : "",

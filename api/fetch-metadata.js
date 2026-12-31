@@ -18,6 +18,7 @@ import * as hardcover from "./_lib/providers/hardcover.js";
 import * as igdb from "./_lib/providers/igdb.js";
 import * as comicvine from "./_lib/providers/comicvine.js";
 import * as bgg from "./_lib/providers/bgg.js";
+import * as youtube from "./_lib/providers/youtube.js";
 
 const CACHE_HEADER = "s-maxage=3600, stale-while-revalidate=86400";
 
@@ -82,6 +83,9 @@ async function handleSearch(req, res) {
         case "bgg":
           out = await bgg.search(query);
           break;
+        case "youtube":
+          out = await youtube.search(query);
+          break;
         default:
           return res.status(200).json({
             results: [],
@@ -89,6 +93,9 @@ async function handleSearch(req, res) {
             warning: `Unknown metadata source "${sourceOverride}".`,
           });
       }
+    } else if (mediaType === "video" || youtube.isYouTubeUrl(query)) {
+      source = "youtube";
+      out = await youtube.search(query);
     } else {
       switch (mediaType) {
         case "movie":
@@ -203,6 +210,9 @@ async function handleDetails(req, res) {
         break;
       case "bgg":
         out = await bgg.details(id);
+        break;
+      case "youtube":
+        out = await youtube.details(id);
         break;
       default:
         return res.status(200).json({

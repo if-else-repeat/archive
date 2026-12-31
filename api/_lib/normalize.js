@@ -27,6 +27,9 @@ export const MEDIA_TYPE_ALIASES = {
   boardgames: "boardgame",
   "board-game": "boardgame",
   "board-games": "boardgame",
+  youtube: "video",
+  video: "video",
+  videos: "video",
 };
 
 export function normalizeMediaType(raw) {
@@ -147,6 +150,8 @@ export function normalizeItem({
   unit_label = null,
   external_ids = {},
   seasons = undefined,
+  aspect_hint = undefined,
+  source_url = undefined,
 } = {}) {
   const normalizedDate = release_date ? String(release_date).trim() : null;
   const normalizedYear = year !== null && year !== undefined
@@ -178,6 +183,12 @@ export function normalizeItem({
 
   if (Array.isArray(seasons)) {
     item.seasons = seasons;
+  }
+  if (aspect_hint) {
+    item.aspect_hint = String(aspect_hint).trim();
+  }
+  if (source_url) {
+    item.source_url = String(source_url).trim();
   }
 
   return item;

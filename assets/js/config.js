@@ -215,7 +215,7 @@ window.ARCHIVE_CATEGORIES = [
   { slug: "movies",          label: "Movies",          icon: "movie",          group: "watch",  archetype: "watch_once",   mediaType: "movie" },
   { slug: "tv-shows",        label: "TV Shows",        icon: "tv",             group: "watch",  archetype: "watch_series", mediaType: "tv" },
   { slug: "anime",           label: "Anime",           icon: "animation",      group: "watch",  archetype: "watch_series", mediaType: "anime" },
-  { slug: "youtube",         label: "YouTube",         icon: "smart_display",  group: "watch",  archetype: "link_watch" },
+  { slug: "youtube",         label: "YouTube",         icon: "smart_display",  group: "watch",  archetype: "link_watch",   mediaType: "video" },
   { slug: "books",           label: "Books",           icon: "book",           group: "read",   archetype: "read",         mediaType: "book" },
   { slug: "manga",           label: "Manga",           icon: "auto_stories",   group: "read",   archetype: "read",         mediaType: "manga" },
   { slug: "comics",          label: "Comics",          icon: "menu_book",      group: "read",   archetype: "read",         mediaType: "comic" },
