@@ -27,6 +27,7 @@ window.ArchiveAPI = (function () {
   const LS_LAST_SYNC_KEY = "archive_drive_last_sync_v1";
   const LS_DELETED_ITEMS_KEY = "archive_deleted_items_v1";
   const LS_DELETED_LISTS_KEY = "archive_deleted_lists_v1";
+  const LS_INTEGRATIONS_KEY = "archive_local_integrations_v1";
 
   const PUSH_DEBOUNCE_MS = 1500;
 
@@ -576,6 +577,58 @@ window.ArchiveAPI = (function () {
     return { merged, localAdded };
   }
 
+  function getIntegrations() {
+    const raw = lsRead(LS_INTEGRATIONS_KEY, {});
+    return (raw && typeof raw === "object" && !Array.isArray(raw)) ? raw : {};
+  }
+
+  function saveIntegrationsLocal(obj) {
+    lsWrite(LS_INTEGRATIONS_KEY, (obj && typeof obj === "object") ? obj : {});
+  }
+
+  function setIntegration(key, value) {
+    const current = getIntegrations();
+    const updated = {
+      ...current,
+      [key]: {
+        ...(current[key] || {}),
+        ...value,
+        updated_at: new Date().toISOString(),
+      },
+    };
+    saveIntegrationsLocal(updated);
+    schedulePush();
+    return updated[key];
+  }
+
+  function clearIntegration(key) {
+    const current = getIntegrations();
+    delete current[key];
+    saveIntegrationsLocal(current);
+    schedulePush();
+  }
+
+  function mergeIntegrations(localObj, remoteObj) {
+    const merged = { ...(remoteObj && typeof remoteObj === "object" ? remoteObj : {}) };
+    let localNewer = false;
+    for (const [k, lVal] of Object.entries(localObj || {})) {
+      if (!lVal || typeof lVal !== "object") continue;
+      const rVal = merged[k];
+      if (!rVal) {
+        merged[k] = lVal;
+        localNewer = true;
+      } else {
+        const lt = new Date(lVal.updated_at || lVal.last_sync_at || lVal.connected_at || 0).getTime();
+        const rt = new Date(rVal.updated_at || rVal.last_sync_at || rVal.connected_at || 0).getTime();
+        if (lt > rt) {
+          merged[k] = lVal;
+          localNewer = true;
+        }
+      }
+    }
+    return { merged, localNewer };
+  }
+
   async function buildDatabaseObject() {
     const [items, lists, history] = await Promise.all([
       readAllItems(),
@@ -588,6 +641,7 @@ window.ArchiveAPI = (function () {
       items,
       lists,
       history,
+      integrations: getIntegrations(),
     };
   }
 
@@ -655,6 +709,7 @@ window.ArchiveAPI = (function () {
           storeGetAll(STORE_LISTS, LS_LISTS_KEY),
           storeGetAll(STORE_HISTORY, LS_HISTORY_KEY),
         ]);
+        const localIntegrations = getIntegrations();
 
         if (!remote) {
           // Brand new vault — upload whatever exists locally
@@ -664,6 +719,7 @@ window.ArchiveAPI = (function () {
             items: localItems.map(normalizeItem),
             lists: localLists,
             history: localHistory,
+            integrations: localIntegrations,
           };
           await window.ArchiveDrive.pushDatabase(db);
           setDirty(false);
@@ -676,14 +732,16 @@ window.ArchiveAPI = (function () {
         const itemsMerge = mergeByUpdatedAt(localItems, remote.items, getDeletedMap(LS_DELETED_ITEMS_KEY), normalizeItem);
         const listsMerge = mergeByUpdatedAt(localLists, remote.lists, getDeletedMap(LS_DELETED_LISTS_KEY));
         const historyMerge = mergeHistory(localHistory, remote.history);
+        const integrationsMerge = mergeIntegrations(localIntegrations, remote.integrations);
 
         await Promise.all([
           storePutMany(STORE_ITEMS, LS_ITEMS_KEY, itemsMerge.merged),
           storePutMany(STORE_LISTS, LS_LISTS_KEY, listsMerge.merged),
           storePutMany(STORE_HISTORY, LS_HISTORY_KEY, historyMerge.merged),
         ]);
+        saveIntegrationsLocal(integrationsMerge.merged);
 
-        const needsPush = dirty || itemsMerge.localNewer || listsMerge.localNewer || historyMerge.localAdded;
+        const needsPush = dirty || itemsMerge.localNewer || listsMerge.localNewer || historyMerge.localAdded || integrationsMerge.localNewer;
         if (needsPush) {
           await window.ArchiveDrive.pushDatabase({
             version: 1,
@@ -691,6 +749,7 @@ window.ArchiveAPI = (function () {
             items: itemsMerge.merged,
             lists: listsMerge.merged,
             history: historyMerge.merged,
+            integrations: integrationsMerge.merged,
           });
         }
 
@@ -1266,10 +1325,147 @@ window.ArchiveAPI = (function () {
       .slice(0, 30);
   }
 
+  async function fetchAllItems() {
+    return readAllItems();
+  }
+
+  async function recordHistoryEntry(itemTitle, mediaType, action, details = "", itemId = "") {
+    const entry = {
+      id: makeId("hist"),
+      item_id: itemId || "",
+      item_title: itemTitle || "Archive",
+      media_type: mediaType || "",
+      action: action || "edited",
+      details,
+      timestamp: new Date().toISOString(),
+    };
+    await storePut(STORE_HISTORY, LS_HISTORY_KEY, entry);
+    return entry;
+  }
+
+  async function bulkUpsertItems(itemsToSave, { historySummary = "", archivePosters = true } = {}) {
+    await ensureInitialized();
+    const existing = await readAllItems();
+    const usedSlugs = new Set(existing.map((i) => `${i.category}::${i.slug}`));
+    const existingById = new Map(existing.map((i) => [i.id, i]));
+    const now = new Date().toISOString();
+
+    const normalizedBatch = [];
+    for (const raw of itemsToSave || []) {
+      const id = raw.id || makeId("item");
+      const prev = existingById.get(id);
+      const cat = categoryFor(raw.category) || categoryForMediaType(raw.media_type) || cats[0];
+      const category = raw.category || prev?.category || cat.slug;
+      let slug = prev?.slug || raw.slug || slugify(raw.title || "") || makeId("slug");
+      if (!prev) {
+        let candidate = slug;
+        let n = 2;
+        while (usedSlugs.has(`${category}::${candidate}`)) {
+          candidate = `${slug}-${n++}`;
+        }
+        slug = candidate;
+      }
+      usedSlugs.add(`${category}::${slug}`);
+      const norm = normalizeItem({
+        ...raw,
+        id,
+        category,
+        slug,
+        created_at: prev?.created_at || raw.created_at || now,
+        added_at: prev?.added_at || raw.added_at || now,
+        updated_at: now,
+      });
+      clearDeleted(LS_DELETED_ITEMS_KEY, norm.id);
+      normalizedBatch.push(norm);
+    }
+
+    if (normalizedBatch.length) {
+      await storePutMany(STORE_ITEMS, LS_ITEMS_KEY, normalizedBatch);
+    }
+
+    if (historySummary) {
+      await recordHistoryEntry("Bulk Import", "", "added", historySummary, "");
+    }
+
+    schedulePush();
+
+    // Queue background poster archiving gently (max 3 concurrent)
+    if (archivePosters && window.ArchiveDrive?.hasToken?.()) {
+      const queue = normalizedBatch
+        .filter((i) => i.poster_url && !i.poster_drive_id && !i.poster_custom && /^https:\/\//i.test(i.poster_url))
+        .slice(0, 60);
+      if (queue.length) {
+        setTimeout(async () => {
+          const concurrency = 3;
+          let idx = 0;
+          async function worker() {
+            while (idx < queue.length) {
+              const target = queue[idx++];
+              await archiveRemotePoster(target.id).catch(() => {});
+            }
+          }
+          await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+        }, 500);
+      }
+    }
+
+    return { ok: true, count: normalizedBatch.length, items: normalizedBatch };
+  }
+
+  async function exportDatabaseObject() {
+    return buildDatabaseObject();
+  }
+
+  async function restoreDatabaseBackup(backupObj, mode = "smart") {
+    if (!backupObj || typeof backupObj !== "object") {
+      return { ok: false, error: "Invalid Archive JSON backup." };
+    }
+    const items = Array.isArray(backupObj.items) ? backupObj.items : [];
+    const lists = Array.isArray(backupObj.lists) ? backupObj.lists : [];
+    const history = Array.isArray(backupObj.history) ? backupObj.history : [];
+    const integrations = (backupObj.integrations && typeof backupObj.integrations === "object")
+      ? backupObj.integrations
+      : null;
+
+    if (mode === "overwrite") {
+      const normItems = items.map(normalizeItem);
+      await Promise.all([
+        storePutMany(STORE_ITEMS, LS_ITEMS_KEY, normItems),
+        storePutMany(STORE_LISTS, LS_LISTS_KEY, lists),
+        storePutMany(STORE_HISTORY, LS_HISTORY_KEY, history),
+      ]);
+    } else {
+      const [localItems, localLists, localHistory] = await Promise.all([
+        storeGetAll(STORE_ITEMS, LS_ITEMS_KEY),
+        storeGetAll(STORE_LISTS, LS_LISTS_KEY),
+        storeGetAll(STORE_HISTORY, LS_HISTORY_KEY),
+      ]);
+      const itemsMerge = mergeByUpdatedAt(localItems, items, {}, normalizeItem);
+      const listsMerge = mergeByUpdatedAt(localLists, lists, {});
+      const historyMerge = mergeHistory(localHistory, history);
+      await Promise.all([
+        storePutMany(STORE_ITEMS, LS_ITEMS_KEY, itemsMerge.merged),
+        storePutMany(STORE_LISTS, LS_LISTS_KEY, listsMerge.merged),
+        storePutMany(STORE_HISTORY, LS_HISTORY_KEY, historyMerge.merged),
+      ]);
+    }
+
+    if (integrations) {
+      const mergedInt = mergeIntegrations(getIntegrations(), integrations).merged;
+      saveIntegrationsLocal(mergedInt);
+    }
+
+    await recordHistoryEntry("Archive Backup", "", "added", `Restored backup (${items.length} items, ${lists.length} lists)`, "");
+    schedulePush();
+    try { window.dispatchEvent(new CustomEvent("archive:data-synced")); } catch {}
+    return { ok: true, counts: { items: items.length, lists: lists.length, history: history.length } };
+  }
+
   return {
     // CRUD
     fetchCounts,
     fetchItems,
+    fetchAllItems,
     fetchChronological,
     fetchItemBySlug,
     fetchItemById,
@@ -1280,6 +1476,8 @@ window.ArchiveAPI = (function () {
     deleteItem,
     addLog,
     search,
+    bulkUpsertItems,
+    recordHistoryEntry,
     // Metadata
     fetchMetadata,
     fetchMetadataDetails,
@@ -1302,6 +1500,13 @@ window.ArchiveAPI = (function () {
     renameList,
     deleteList,
     setItemLists,
+    // Integrations
+    getIntegrations,
+    setIntegration,
+    clearIntegration,
+    // Backup / Export
+    exportDatabaseObject,
+    restoreDatabaseBackup,
     // Drive sync
     syncWithDrive,
     pushNow,

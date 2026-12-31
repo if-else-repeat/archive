@@ -504,4 +504,5 @@ window.addEventListener("DOMContentLoaded", async () => {
   ArchiveUI.mount("library");
   renderLibrary();
   window.addEventListener("archive:data-synced", renderLibrary);
+  setTimeout(() => { window.ArchiveImporter?.maybeAutoSyncSimkl?.().catch(() => {}); }, 800);
 });

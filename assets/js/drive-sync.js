@@ -191,6 +191,7 @@ window.ArchiveDrive = (function () {
             items: [],
             lists: [],
             history: [],
+            integrations: {},
           };
           const createdDb = await createJsonFile(DB_FILE_NAME, folderId, emptyDb);
           dbFileId = createdDb.id;
@@ -231,6 +232,7 @@ window.ArchiveDrive = (function () {
         items: Array.isArray(parsed?.items) ? parsed.items : [],
         lists: Array.isArray(parsed?.lists) ? parsed.lists : [],
         history: Array.isArray(parsed?.history) ? parsed.history : [],
+        integrations: (parsed?.integrations && typeof parsed.integrations === "object") ? parsed.integrations : {},
       };
     } catch {
       console.warn("[ArchiveDrive] database.json was malformed; treating as empty.");
@@ -246,6 +248,7 @@ window.ArchiveDrive = (function () {
       items: Array.isArray(dbObject?.items) ? dbObject.items : [],
       lists: Array.isArray(dbObject?.lists) ? dbObject.lists : [],
       history: Array.isArray(dbObject?.history) ? dbObject.history : [],
+      integrations: (dbObject?.integrations && typeof dbObject.integrations === "object") ? dbObject.integrations : {},
     });
 
     const res = await driveFetch(`${DRIVE_UPLOAD}/files/${encodeURIComponent(vault.dbFileId)}?uploadType=media`, {

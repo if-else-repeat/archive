@@ -37,10 +37,21 @@ Copy `.env.example` to `.env` for local testing or configure these in **Vercel â
 | `HARDCOVER_API_KEY` | Hardcover (Books) | Optional (falls back to Open Library) |
 | `COMICVINE_API_KEY` | ComicVine (Comics) | Optional (shows warning if missing) |
 | `BGG_API_TOKEN` | BoardGameGeek XML API v2 (Board Games) | Optional (shows warning if missing) |
+| `SIMKL_CLIENT_ID` | Simkl Auth v2 PKCE connect & two-way sync | Optional (no secret needed) |
+| `SIMKL_CLIENT_SECRET` | Simkl legacy secret (not needed for PKCE) | Optional |
+| `SIMKL_REDIRECT_URI` | Defaults to `https://archive.oldmill.in/api/simkl-auth?action=callback` | Optional |
+| `MAL_CLIENT_ID` | MyAnimeList online library importer | Optional |
+| `TRAKT_CLIENT_ID` | Trakt online library importer | Optional |
+| `STEAM_API_KEY` | Steam owned games importer | Optional |
 
-AniList (Anime & Manga), MangaUpdates (Manga fallback), and Open Library (Books default) require **zero keys** and work immediately.
+AniList, MangaUpdates, Open Library, Kitsu importer, and all browser file importers (Goodreads, Netflix, IMDb, Letterboxd, HLTB, Yamtrack CSV, Trakt ZIP, Archive JSON) require **zero keys** and work immediately.
 
-## 4. Deploy on Vercel
+## 4. Simkl Redirect URI
+
+In your Simkl developer app settings, register:
+`https://archive.oldmill.in/api/simkl-auth?action=callback`
+
+## 5. Deploy on Vercel
 
 1. Framework Preset: **Other** (no build step).
 2. Root Directory: `./`.

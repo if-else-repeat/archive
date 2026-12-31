@@ -78,6 +78,121 @@
     <div id="profile-history-root"></div>
   </div>
 
+  <div class="curved-card p-5 mb-6" id="integrations-card">
+    <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-3">Integrations · Import &amp; Export</div>
+
+    <!-- Simkl PKCE Connect & Two-Way Sync -->
+    <div class="mb-3">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <div>
+          <div class="font-body-md text-primary text-sm font-bold">Simkl</div>
+          <div id="simkl-status-text" class="font-meta-mono text-[10px] text-surface-variant uppercase">Not connected</div>
+        </div>
+        <a id="simkl-connect-btn" href="/api/simkl-auth?action=login" class="brut-btn-sm primary">Connect Simkl</a>
+      </div>
+      <div id="simkl-controls" class="hidden flex-col gap-2">
+        <div class="flex flex-wrap gap-2">
+          <button id="simkl-pull-btn" type="button" class="brut-btn-sm primary">Pull → Archive</button>
+          <button id="simkl-push-btn" type="button" class="brut-btn-sm">Push → Simkl</button>
+          <button id="simkl-disconnect-btn" type="button" class="brut-btn-sm danger">Disconnect</button>
+        </div>
+        <label class="inline-flex items-center gap-2 font-meta-mono text-[10px] text-surface-variant uppercase cursor-pointer mt-1">
+          <input id="simkl-autosync-toggle" type="checkbox" style="accent-color:#FFFF00;width:14px;height:14px;"/>
+          Auto-sync on app load (hourly)
+        </label>
+      </div>
+      <div id="simkl-msg" class="font-meta-mono text-[10px] text-brut-cyan mt-2 hidden"></div>
+    </div>
+
+    <div class="integ-divider"></div>
+
+    <!-- Online Platform Importers -->
+    <div class="mb-3">
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">Import From Platform</div>
+      <div class="flex flex-col gap-2">
+        <select id="platform-source-select" class="field-input text-sm">
+          <option value="anilist">AniList (Anime &amp; Manga — Zero Key)</option>
+          <option value="kitsu">Kitsu (Anime &amp; Manga — Zero Key)</option>
+          <option value="mal">MyAnimeList (Requires MAL_CLIENT_ID)</option>
+          <option value="trakt">Trakt (Requires TRAKT_CLIENT_ID)</option>
+          <option value="steam">Steam (Requires STEAM_API_KEY)</option>
+        </select>
+        <div class="flex gap-2">
+          <input id="platform-username-input" class="field-input text-sm" placeholder="Username (or 64-bit Steam ID)" type="text"/>
+          <button id="platform-fetch-btn" type="button" class="brut-btn-sm primary shrink-0">Fetch</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="integ-divider"></div>
+
+    <!-- File Importers (CSV / Trakt ZIP / Archive JSON Backup) -->
+    <div class="mb-3">
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">Import From File (CSV / ZIP / JSON)</div>
+      <div class="flex flex-col gap-2">
+        <select id="file-format-select" class="field-input text-sm">
+          <option value="auto">Auto-detect format</option>
+          <option value="goodreads">Goodreads CSV</option>
+          <option value="netflix">Netflix Viewing History CSV</option>
+          <option value="imdb">IMDb CSV (ratings / watchlist)</option>
+          <option value="letterboxd">Letterboxd CSV</option>
+          <option value="hltb">HowLongToBeat (HLTB) CSV</option>
+          <option value="yamtrack">Yamtrack CSV</option>
+          <option value="trakt-zip">Trakt ZIP Export</option>
+          <option value="archive-json">Archive JSON Backup</option>
+        </select>
+        <label for="import-file-input" class="upload-btn text-center">
+          <span class="material-symbols-outlined text-base">upload_file</span>
+          <span id="import-file-label">Choose .csv, .zip, or .json file</span>
+        </label>
+        <input id="import-file-input" type="file" accept=".csv,.zip,.json,text/csv,application/json,application/zip" class="hidden"/>
+      </div>
+    </div>
+
+    <!-- Preview, Merge Mode & Live Progress Bar -->
+    <div id="import-preview-box" class="hidden border-2 border-surface-variant bg-background p-3 mb-3">
+      <div id="import-preview-summary" class="font-meta-mono text-[10px] text-brut-yellow uppercase mb-2"></div>
+      <div id="import-merge-options" class="flex flex-col gap-2 mb-3">
+        <select id="import-merge-mode" class="field-input text-sm">
+          <option value="smart">Smart Merge (Default — keep highest progress)</option>
+          <option value="skip">Skip Existing (New items only)</option>
+          <option value="overwrite">Overwrite Existing (Keep custom posters)</option>
+        </select>
+        <label id="import-resolve-wrap" class="inline-flex items-center gap-2 font-meta-mono text-[10px] text-surface-variant uppercase cursor-pointer">
+          <input id="import-resolve-toggle" type="checkbox" checked style="accent-color:#FFFF00;width:14px;height:14px;"/>
+          Enrich missing posters &amp; metadata via API
+        </label>
+      </div>
+      <div class="flex gap-2">
+        <button id="import-confirm-btn" type="button" class="brut-btn-sm primary flex-grow">Confirm Import</button>
+        <button id="import-cancel-btn" type="button" class="brut-btn-sm danger">Cancel</button>
+      </div>
+    </div>
+
+    <div id="import-progress-box" class="hidden mb-3">
+      <div class="flex items-center justify-between gap-2 mb-1">
+        <span id="import-progress-label" class="font-meta-mono text-[10px] text-brut-cyan uppercase">Processing...</span>
+        <button id="import-abort-btn" type="button" class="brut-btn-sm danger">Stop</button>
+      </div>
+      <div class="brut-progress-track">
+        <div id="import-progress-fill" class="brut-progress-fill"></div>
+      </div>
+    </div>
+
+    <div id="import-feedback" class="font-meta-mono text-[10px] text-brut-cyan mt-2 hidden"></div>
+
+    <div class="integ-divider"></div>
+
+    <!-- Exports -->
+    <div>
+      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">Export Vault</div>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="export-json-btn" type="button" class="brut-btn-sm">Export JSON Backup</button>
+        <button id="export-csv-btn" type="button" class="brut-btn-sm">Export Yamtrack CSV</button>
+      </div>
+    </div>
+  </div>
+
   <div class="curved-card p-5 flex items-center justify-between">
     <span class="font-body-md text-primary text-sm">Sign out</span>
     <button id="sign-out-btn" class="icon-btn"><span class="material-symbols-outlined">logout</span></button>
@@ -94,6 +209,9 @@
 <script defer src="/assets/js/api.js"></script>
 <script defer src="/assets/js/datepicker.js"></script>
 <script defer src="/assets/js/components.js"></script>
+<script defer src="/assets/js/file-parsers.js"></script>
+<script defer src="/assets/js/importer.js"></script>
+<script defer src="/assets/js/exporter.js"></script>
 <script defer src="/assets/js/profile.js"></script>
 </body>
 </html>

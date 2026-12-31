@@ -106,17 +106,26 @@ assets/js/
   config.js          Firebase config, owner lock, rooms, groups, archetypes
   firebase-client.js Firebase app/auth init + GoogleAuthProvider (drive.file scope)
   auth.js            Google Sign-In, owner lock, Drive OAuth token capture
-  api.js             Local IndexedDB/localStorage adapter + metadata router client
-  components.js      header, search overlay, add modal, log-add
+  drive-sync.js      Google Drive Archive_Data/ vault engine + WebP cache
+  api.js             Local-first IndexedDB + Drive sync engine & Yamtrack model
+  file-parsers.js    Pure browser RFC-4180 CSV & Trakt ZIP parsers
+  importer.js        Smart merge engine, batch resolver & Simkl sync
+  exporter.js        Archive JSON backup & Yamtrack CSV exporters
+  components.js      header, search overlay, add/edit modal, toast
   feed.js  library.js  profile.js
 
 assets/css/brutalist.css   curved cards, folder grid, grouped colors, animations
 
 api/
   fetch-metadata.js  modular multi-provider router (search, details, season)
+  proxy-image.js     allowlisted HTTPS image proxy for Drive WebP archiving
+  simkl-auth.js      Simkl OAuth2 PKCE login & callback
+  simkl-sync.js      Simkl two-way pull & push sync bridge
+  import-source.js   AniList, MAL, Kitsu, Trakt & Steam online importers
+  resolve-batch.js   batched exact-ID & search metadata resolver
   _lib/normalize.js  shared normalization schema helpers
   _lib/providers/    tmdb, anilist, mangaupdates, openlibrary, hardcover, igdb, comicvine, bgg
-  curate-feed.js     placeholder until Step 2 Google Drive sync
+  curate-feed.js     placeholder
 
 vercel.json          single catch-all for /library/*
 ```

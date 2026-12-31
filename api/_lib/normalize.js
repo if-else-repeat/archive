@@ -120,7 +120,7 @@ export function uniqueStrings(list) {
 
 export function normalizeExternalIds(ids = {}) {
   const out = {};
-  const allowed = ["imdb", "tmdb", "tvdb", "mal", "anilist", "isbn"];
+  const allowed = ["imdb", "tmdb", "tvdb", "mal", "anilist", "isbn", "simkl", "steam"];
   for (const key of allowed) {
     const val = ids[key];
     if (val !== null && val !== undefined && String(val).trim() !== "") {

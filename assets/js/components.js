@@ -692,11 +692,25 @@ window.ArchiveUI = (function () {
     wireAddButtons();
   }
 
+  function showToast(message, durationMs = 3800) {
+    const existing = document.getElementById("archive-toast");
+    if (existing) existing.remove();
+    const el = document.createElement("div");
+    el.id = "archive-toast";
+    el.className = "archive-toast";
+    el.textContent = String(message || "");
+    document.body.appendChild(el);
+    setTimeout(() => {
+      if (el.isConnected) el.remove();
+    }, durationMs);
+  }
+
   return {
     mount, addButtonHTML, wireAddButtons, openAddModal,
     editButtonHTML, wireEditButton, openEditModal,
     posterEditButtonHTML, wirePosterEdit,
     addLogButtonHTML, wireAddLogButton,
+    showToast,
     esc,
   };
 })();

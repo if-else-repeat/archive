@@ -46,4 +46,5 @@ window.addEventListener("DOMContentLoaded", async () => {
   renderFeed();
   window.onArchiveItemAdded = renderFeed;
   window.addEventListener("archive:data-synced", renderFeed);
+  setTimeout(() => { window.ArchiveImporter?.maybeAutoSyncSimkl?.().catch(() => {}); }, 800);
 });
