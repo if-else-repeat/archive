@@ -794,115 +794,21 @@ async function renderRoom(slug) {
   drawRoomGrid();
 }
 
-// ---------------- depth 2: item detail ----------------
+// ---------------- depth 2: unified item detail (all media types) ----------------
 
-function logEntryHTML(log) {
-  const when = new Date(log.log_date || log.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-  const tag = log.episode_no ? `EP ${log.episode_no} / ` : log.page_no ? `PG ${log.page_no} / ` : "";
-  return `<div class="log-entry"><div class="log-meta">${tag}${when}</div><p class="font-body-md text-primary text-sm mt-1">${ArchiveUI.esc(log.note)}</p></div>`;
-}
+const activeSeasonByItem = new Map();
+const attemptedSeasonFetch = new Set();
+let statusPopoverCleanup = null;
 
-function dateBadgesHTML(data, catSlug) {
-  const mCfg = window.ArchiveConfigHelpers.mediaStatusConfig(data.media_type || catSlug);
-  const badges = [];
-  if (data.started_at) badges.push([mCfg.startedLabel || "Started", data.started_at]);
-  if (data.completed_at) badges.push([mCfg.completedLabel || "Finished", data.completed_at]);
-  if (!badges.length) return "";
-  return `<div class="flex flex-wrap gap-2 mt-3">${badges.map(([label, d]) =>
-    `<span class="metric-chip">${ArchiveUI.esc(label)}: ${new Date(d + (d.length === 10 ? "T00:00:00" : "")).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>`
-  ).join("")}</div>`;
-}
-
-function extraMetaHTML(data) {
-  const entries = [];
-  if (data.source && data.source !== "manual") entries.push(["Source", data.source.toUpperCase()]);
-  if (data.release_date) entries.push(["Release", data.release_date]);
-  if (data.creators?.length) entries.push(["Creators", data.creators.join(", ")]);
-  if (data.genres?.length) entries.push(["Genres", data.genres.join(", ")]);
-  if (data.external_ids && Object.keys(data.external_ids).length) {
-    const ext = Object.entries(data.external_ids).filter(([, v]) => v).map(([k, v]) => `${k.toUpperCase()}: ${v}`).join(" / ");
-    if (ext) entries.push(["IDs", ext]);
-  }
-  if (!entries.length) return "";
-  return `<div class="grid grid-cols-2 gap-x-4 gap-y-2 mt-4">${entries.map(([key, val]) => `
-    <div>
-      <div class="font-meta-mono text-[9px] uppercase text-surface-variant tracking-wide">${ArchiveUI.esc(key)}</div>
-      <div class="font-body-md text-primary text-sm">${ArchiveUI.esc(val)}</div>
-    </div>`).join("")}</div>`;
-}
-
-const openSeasonsMap = new Map();
-
-function tvSeasonsHTML(data) {
-  if (data.media_type !== "tv") return "";
-  const seasons = data.seasons || [];
-  if (!seasons.length) {
-    return `
-      <section class="mt-8 mb-8">
-        <div class="flex items-center justify-between mb-3">
-          <h3 class="font-headline-md text-primary uppercase">Seasons &amp; Episodes</h3>
-          ${data.source === "tmdb" && data.external_id ? `<button id="load-tv-seasons-btn" class="brut-btn-sm primary">Fetch Seasons</button>` : ""}
-        </div>
-        <div class="folder-empty">NO SEASON DATA YET</div>
-      </section>`;
-  }
-
-  return `
-    <section class="mt-8 mb-8" id="tv-seasons-section">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="font-headline-md text-primary uppercase">Seasons &amp; Episodes</h3>
-        <span class="metric-chip">${data.progress || 0}${data.total_units ? " / " + data.total_units : ""} ep watched</span>
-      </div>
-      <div>
-        ${seasons.map((s) => {
-          const watchedSet = new Set(s.watched_episodes || []);
-          const key = `${data.id}:${s.season_number}`;
-          const isOpen = openSeasonsMap.get(key) === true;
-          const totalEp = s.episodes?.length || s.episode_count || 0;
-          const allWatched = totalEp > 0 && watchedSet.size >= totalEp;
-          return `
-          <div class="season-block ${isOpen ? "open" : ""}" data-season="${s.season_number}">
-            <div class="season-head js-season-toggle" data-season="${s.season_number}">
-              <div>
-                <div class="font-body-md text-primary text-sm font-bold">${ArchiveUI.esc(s.name)}</div>
-                <div class="font-meta-mono text-[10px] text-surface-variant uppercase">${watchedSet.size} / ${totalEp} watched${s.air_date ? " / " + s.air_date : ""}</div>
-              </div>
-              <div class="flex items-center gap-2">
-                <button type="button" class="brut-btn-sm js-season-mark-all" data-season="${s.season_number}" data-watched="${allWatched ? "0" : "1"}">${allWatched ? "Clear All" : "Mark All"}</button>
-                <span class="material-symbols-outlined text-base">${isOpen ? "expand_less" : "expand_more"}</span>
-              </div>
-            </div>
-            ${isOpen ? `
-              <div class="episode-list" id="season-eps-${s.season_number}">
-                ${s.episodes?.length
-                  ? s.episodes.map((ep) => `
-                    <label class="episode-row">
-                      <input type="checkbox" class="js-ep-toggle" data-season="${s.season_number}" data-ep="${ep.episode_number}" ${watchedSet.has(ep.episode_number) ? "checked" : ""}/>
-                      <div class="min-w-0 flex-grow">
-                        <div class="font-body-md text-primary text-sm"><span class="font-meta-mono text-[10px] text-brut-yellow mr-1">E${ep.episode_number}</span> ${ArchiveUI.esc(ep.name)}</div>
-                        <div class="font-meta-mono text-[9px] text-surface-variant uppercase">${ep.air_date || ""}${ep.runtime ? " / " + ep.runtime + " min" : ""}</div>
-                        ${ep.overview ? `<p class="font-body-md text-surface-variant text-xs mt-1">${ArchiveUI.esc(ep.overview)}</p>` : ""}
-                      </div>
-                    </label>`).join("")
-                  : `<div class="p-3 font-meta-mono text-[10px] text-surface-variant uppercase">Loading episodes...</div>`}
-              </div>` : ""}
-          </div>`;
-        }).join("")}
-      </div>
-    </section>`;
-}
-
-let moviePopoverCleanup = null;
-
-function closeMoviePopover() {
-  document.getElementById("movie-status-popover")?.remove();
-  if (moviePopoverCleanup) {
-    moviePopoverCleanup();
-    moviePopoverCleanup = null;
+function closeStatusPopover() {
+  document.getElementById("detail-status-popover")?.remove();
+  if (statusPopoverCleanup) {
+    statusPopoverCleanup();
+    statusPopoverCleanup = null;
   }
 }
 
-function formatMovieDate(raw) {
+function formatDetailDate(raw) {
   if (!raw) return "";
   const str = String(raw).trim();
   if (!str) return "";
@@ -911,155 +817,214 @@ function formatMovieDate(raw) {
   return parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-function movieThoughtHTML(log) {
-  const when = formatMovieDate(log.log_date || log.created_at);
-  return `<div class="movie-thought-card"><div class="log-meta">${ArchiveUI.esc(when)}</div><p class="font-body-md text-primary text-sm mt-1">${ArchiveUI.esc(log.note)}</p></div>`;
+function resolveDetailAspectKey(data, cat) {
+  const mt = String(data.media_type || "").toLowerCase();
+  const slug = String(cat?.slug || data.category || "").toLowerCase();
+  if (mt === "youtube_short" || (slug === "youtube" && /\/shorts\//i.test(data.source_url || ""))) {
+    return "youtube_short";
+  }
+  if (mt && window.getMediaAspectRatio) {
+    if (["movie", "tv", "anime", "documentary", "book", "manga", "comic", "game", "boardgame", "youtube", "video", "youtube_short", "podcast", "music", "article"].includes(mt)) {
+      return mt;
+    }
+  }
+  return slug || "movie";
 }
 
-function renderMovieDetail(root, data, cat, color, arch, logs) {
-  closeMoviePopover();
+function detailCreatorLabel(mediaKey, catSlug) {
+  const key = String(mediaKey || catSlug || "").toLowerCase();
+  if (key === "movie" || key === "movies" || key === "documentary") return "Director";
+  if (key === "tv" || key === "tv-shows") return "Creator";
+  if (key === "anime") return "Studio";
+  if (key === "book" || key === "books" || key === "manga" || key === "comic" || key === "comics" || key === "article" || key === "articles") return "Author";
+  if (key === "game" || key === "games" || key === "boardgame" || key === "boardgames") return "Developer";
+  if (key === "youtube" || key === "video" || key === "youtube_short") return "Channel";
+  if (key === "music" || key === "album") return "Artist";
+  if (key === "podcast" || key === "podcasts") return "Host";
+  return "Creator";
+}
 
-  const mediaKey = "movie";
-  const allowedStatuses = window.getAllowedStatuses(mediaKey);
-  const statusNorm = window.ArchiveConfigHelpers.normalizeStatus(data.status);
-  const statusLbl = window.getStatusLabel(mediaKey, statusNorm);
-  const displayYear = data.year || (data.release_date ? String(data.release_date).slice(0, 4) : "");
-  const watchedDateRaw = statusNorm !== "future" ? (data.completed_at || data.last_watched_at || "") : "";
-  const watchedDateText = formatMovieDate(watchedDateRaw);
-  const directorText = Array.isArray(data.creators) && data.creators.length ? data.creators.join(", ") : "";
-  const runtimeText = data.total_units ? `${data.total_units} min` : "";
-  const genresText = Array.isArray(data.genres) && data.genres.length ? data.genres.join(", ") : "";
-  const synopsisText = String(data.overview || data.metadata?.description || "").trim();
-  const hasFactLines = Boolean(directorText || runtimeText || genresText);
+function detailSizeFact(data, mediaKey) {
+  const key = String(mediaKey || "").toLowerCase();
+  if (key === "movie" || key === "movies" || key === "documentary") {
+    return data.total_units ? ["Runtime", `${data.total_units} min`] : null;
+  }
+  if (key === "tv" || key === "tv-shows" || key === "anime") {
+    const regularSeasons = (data.seasons || []).filter((s) => s.season_number > 0);
+    if (regularSeasons.length && data.total_units) {
+      return ["Seasons", `${regularSeasons.length} (${data.total_units} ep)`];
+    }
+    if (regularSeasons.length) return ["Seasons", `${regularSeasons.length}`];
+    if (data.total_units) return ["Episodes", `${data.total_units} ep`];
+    return null;
+  }
+  if (key === "book" || key === "books" || key === "manga" || key === "comic" || key === "comics") {
+    if (!data.total_units) return null;
+    const unit = data.unit_label || (key === "manga" ? "ch" : key === "comic" || key === "comics" ? "issues" : "pages");
+    return [unit === "pages" ? "Pages" : "Length", `${data.total_units} ${unit}`];
+  }
+  if (key === "game" || key === "games" || key === "boardgame" || key === "boardgames") {
+    return data.total_units ? ["Playtime", `${data.total_units} hrs`] : null;
+  }
+  if (key === "youtube" || key === "video" || key === "youtube_short") {
+    return data.total_units ? ["Duration", `${data.total_units} min`] : null;
+  }
+  return data.total_units ? ["Length", `${data.total_units}${data.unit_label ? " " + data.unit_label : ""}`] : null;
+}
 
-  root.innerHTML = `
-    <div class="movie-detail-wrap">
-      <div class="movie-hero">
-        <div class="movie-poster-frame aspect-ratio-2-3">
-          ${posterImgHTML(data, cat, color, "text-4xl")}
-          ${ArchiveUI.posterEditButtonHTML()}
+function detailThoughtHTML(log) {
+  const when = formatDetailDate(log.log_date || log.created_at);
+  const tag = log.episode_no ? `EP ${log.episode_no} / ` : log.page_no ? `PG ${log.page_no} / ` : "";
+  return `<div class="detail-thought-card"><div class="log-meta">${ArchiveUI.esc(tag + when)}</div><p class="font-body-md text-primary text-sm mt-1 whitespace-pre-wrap">${ArchiveUI.esc(log.note)}</p></div>`;
+}
+
+function buildEffectiveSeasons(data) {
+  const existing = Array.isArray(data.seasons) ? [...data.seasons] : [];
+  if (existing.length) {
+    return existing.sort((a, b) => a.season_number - b.season_number);
+  }
+  const total = Number(data.total_units || 0);
+  if (total > 0) {
+    return [{
+      season_number: 1,
+      name: "Season 1",
+      episode_count: total,
+      air_date: null,
+      poster_url: null,
+      watched_episodes: [],
+      episodes: [],
+    }];
+  }
+  return [];
+}
+
+function epCheckSVG() {
+  return `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5"/></svg>`;
+}
+
+function epThoughtSVG() {
+  return `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+}
+
+function renderSeasonTrackerHTML(data) {
+  const mt = String(data.media_type || data.category || "").toLowerCase();
+  const isEpisodic = mt === "tv" || mt === "anime" || data.category === "tv-shows" || data.category === "anime";
+  if (!isEpisodic) return "";
+
+  const seasons = buildEffectiveSeasons(data);
+  if (!seasons.length) {
+    const hasRemoteId = Boolean(data.external_ids?.tmdb || data.external_ids?.simkl || ((data.source === "tmdb" || data.source === "simkl") && data.external_id));
+    if (!hasRemoteId) return "";
+    return `
+      <section class="season-section" id="tv-seasons-section">
+        <div class="season-head-bar" style="border-bottom:1px solid var(--border-color);">
+          <span class="season-head-title">Seasons</span>
+          <button type="button" id="load-tv-seasons-btn" class="season-mark-btn">Load Episodes</button>
         </div>
-        <div class="movie-info-col">
-          <div class="movie-title-row">
-            <h1 class="movie-title">${ArchiveUI.esc(data.title)}${displayYear ? ` <span class="movie-year">(${ArchiveUI.esc(displayYear)})</span>` : ""}</h1>
-            <button type="button" id="movie-edit-trigger" class="movie-edit-btn js-open-edit" aria-label="Edit">
-              <span class="material-symbols-outlined">edit</span>
-              <span>Edit</span>
-            </button>
-          </div>
-          <div class="movie-status-row">
-            <div class="movie-status-wrap">
-              <button type="button" id="movie-status-btn" class="movie-status-btn" aria-haspopup="menu" aria-expanded="false">
-                <span>${ArchiveUI.esc(statusLbl)}</span>
-                <span class="material-symbols-outlined">expand_more</span>
-              </button>
-            </div>
-            ${watchedDateText ? `<span class="movie-watched-date">${ArchiveUI.esc(watchedDateText)}</span>` : ""}
-          </div>
-          ${(hasFactLines || synopsisText) ? `
-          <div class="movie-meta-box">
-            ${hasFactLines ? `
-            <div class="movie-meta-facts">
-              ${directorText ? `<div class="movie-meta-line"><span class="movie-meta-key">Director</span>${ArchiveUI.esc(directorText)}</div>` : ""}
-              ${runtimeText ? `<div class="movie-meta-line"><span class="movie-meta-key">Runtime</span>${ArchiveUI.esc(runtimeText)}</div>` : ""}
-              ${genresText ? `<div class="movie-meta-line"><span class="movie-meta-key">Genres</span>${ArchiveUI.esc(genresText)}</div>` : ""}
-            </div>` : ""}
-            ${synopsisText ? `<p class="movie-synopsis movie-synopsis-desktop">${ArchiveUI.esc(synopsisText)}</p>` : ""}
-          </div>` : ""}
-        </div>
+      </section>`;
+  }
+
+  const defaultSeason = seasons.find((s) => s.season_number >= 1)?.season_number ?? seasons[0].season_number;
+  let activeNum = activeSeasonByItem.has(data.id) ? activeSeasonByItem.get(data.id) : defaultSeason;
+  if (!seasons.some((s) => s.season_number === activeNum)) activeNum = defaultSeason;
+  activeSeasonByItem.set(data.id, activeNum);
+
+  const activeSeason = seasons.find((s) => s.season_number === activeNum) || seasons[0];
+  const watchedSet = new Set(activeSeason.watched_episodes || []);
+  const episodesList = Array.isArray(activeSeason.episodes) && activeSeason.episodes.length
+    ? activeSeason.episodes
+    : Array.from({ length: Math.max(activeSeason.episode_count || 0, watchedSet.size) }, (_, i) => ({
+        episode_number: i + 1,
+        name: `Episode ${i + 1}`,
+        air_date: null,
+        runtime: null,
+      }));
+  const totalEp = episodesList.length || activeSeason.episode_count || 0;
+  const allWatched = totalEp > 0 && watchedSet.size >= totalEp;
+  const epNotes = data.progress_map?.episode_notes || {};
+  const seasonLabel = activeSeason.season_number === 0 ? "Specials" : `Season ${activeSeason.season_number}`;
+
+  return `
+    <section class="season-section" id="tv-seasons-section">
+      <div class="season-tab-strip" role="tablist" aria-label="Seasons">
+        ${seasons.map((s) => {
+          const tabLbl = s.season_number === 0 ? "Specials" : `S${s.season_number}`;
+          return `<button type="button" role="tab" aria-selected="${s.season_number === activeNum}" class="season-tab js-season-tab ${s.season_number === activeNum ? "active" : ""}" data-season="${s.season_number}">${ArchiveUI.esc(tabLbl)}</button>`;
+        }).join("")}
       </div>
 
-      ${synopsisText ? `<div class="movie-meta-box movie-synopsis-mobile"><p class="movie-synopsis">${ArchiveUI.esc(synopsisText)}</p></div>` : ""}
-
-      ${data.notes ? `<div class="movie-note-box"><div class="movie-meta-key mb-1">Notes</div><p class="font-body-md text-primary text-sm whitespace-pre-wrap">${ArchiveUI.esc(data.notes)}</p></div>` : ""}
-
-      <section class="movie-thoughts-section">
-        <div class="movie-thoughts-head">
-          <h3 class="font-headline-md text-primary uppercase text-base">Thoughts</h3>
-          ${ArchiveUI.addLogButtonHTML()}
+      <div class="season-head-bar">
+        <div class="min-w-0 truncate">
+          <span class="season-head-title">${ArchiveUI.esc(seasonLabel)}</span>
+          <span class="season-head-count">${watchedSet.size} / ${totalEp}</span>
         </div>
-        <div class="movie-thoughts-box">
-          <div id="log-list">${logs.length ? logs.map(movieThoughtHTML).join("") : `<div class="movie-thoughts-empty">NO THOUGHTS YET</div>`}</div>
-        </div>
-      </section>
-    </div>
-  `;
+        <button type="button" class="season-mark-btn js-season-mark-all" data-season="${activeSeason.season_number}" data-watched="${allWatched ? "0" : "1"}" data-fallback-count="${totalEp}">
+          ${allWatched ? "Unmark Season" : "Mark Season Watched"}
+        </button>
+      </div>
 
-  window.ArchiveAPI.hydratePostersIn(root);
-  window.onArchiveLogAdded = () => renderItem(cat.slug, data.slug);
-  window.onArchiveItemAdded = () => renderItem(cat.slug, data.slug);
-  ArchiveUI.wireAddLogButton(data.id, arch.log);
-  ArchiveUI.wireEditButton(data, cat.slug);
-  ArchiveUI.wirePosterEdit(data.id, () => renderItem(cat.slug, data.slug));
+      <div class="ep-panel" id="season-ep-panel">
+        ${episodesList.length
+          ? episodesList.map((ep) => {
+              const epNum = Number(ep.episode_number || 0);
+              const isWatched = watchedSet.has(epNum);
+              const code = window.ArchiveAPI.episodeCode(activeSeason.season_number, epNum);
+              const savedNote = epNotes[code] || "";
+              const epTitle = ep.name || `Episode ${epNum}`;
+              const eLabel = `E${String(epNum).padStart(2, "0")}`;
+              const metaParts = [];
+              if (ep.air_date) metaParts.push(formatDetailDate(ep.air_date) || ep.air_date);
+              if (ep.runtime) metaParts.push(`${ep.runtime}m`);
+              return `
+                <div class="ep-row">
+                  <button type="button" class="ep-check js-ep-toggle ${isWatched ? "checked" : ""}" data-season="${activeSeason.season_number}" data-ep="${epNum}" aria-label="Mark ${ArchiveUI.esc(code)} ${isWatched ? "unwatched" : "watched"}" aria-pressed="${isWatched}">
+                    ${isWatched ? epCheckSVG() : ""}
+                  </button>
+                  <div class="ep-info js-ep-toggle-area" data-season="${activeSeason.season_number}" data-ep="${epNum}">
+                    <div class="ep-title-line"><span class="ep-code">${ArchiveUI.esc(eLabel)}</span>${ArchiveUI.esc(epTitle)}</div>
+                    ${metaParts.length ? `<div class="ep-meta-line">${ArchiveUI.esc(metaParts.join(" / "))}</div>` : ""}
+                  </div>
+                  <button type="button" class="ep-note-btn js-ep-note ${savedNote ? "has-note" : ""}" data-code="${ArchiveUI.esc(code)}" data-ep-title="${ArchiveUI.esc(epTitle)}" aria-label="Thought for ${ArchiveUI.esc(code)}" title="${savedNote ? "Edit episode thought" : "Add episode thought"}">
+                    ${epThoughtSVG()}
+                  </button>
+                </div>`;
+            }).join("")
+          : `<div class="ep-empty-state">NO EPISODE DATA</div>`}
+      </div>
+    </section>`;
+}
 
-  const statusBtn = document.getElementById("movie-status-btn");
-  statusBtn?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const existing = document.getElementById("movie-status-popover");
-    if (existing) {
-      closeMoviePopover();
-      statusBtn.setAttribute("aria-expanded", "false");
-      return;
-    }
+async function maybeLazyFetchEpisodes(data, category, itemSlug, seasonNumber) {
+  const mt = String(data.media_type || data.category || "").toLowerCase();
+  if (mt !== "tv" && mt !== "anime" && data.category !== "tv-shows" && data.category !== "anime") return;
 
-    const popover = document.createElement("div");
-    popover.id = "movie-status-popover";
-    popover.className = "movie-status-popover";
-    popover.setAttribute("role", "menu");
-    popover.innerHTML = allowedStatuses.map((s) =>
-      `<button type="button" role="menuitem" class="movie-popover-opt ${s.value === statusNorm ? "active" : ""}" data-status="${s.value}">${ArchiveUI.esc(s.label)}</button>`
-    ).join("")
-      + `<div class="movie-popover-divider"></div>`
-      + `<button type="button" role="menuitem" class="movie-popover-opt danger" data-action="remove">Remove</button>`;
+  const hasTmdb = Boolean(data.external_ids?.tmdb || (data.source === "tmdb" && data.external_id));
+  const hasSimkl = Boolean(data.external_ids?.simkl || (data.source === "simkl" && data.external_id));
+  if (!hasTmdb && !hasSimkl) return;
 
-    statusBtn.parentElement.appendChild(popover);
-    statusBtn.setAttribute("aria-expanded", "true");
+  const seasons = data.seasons || [];
+  if (!seasons.length) {
+    const key = `${data.id}:all`;
+    if (attemptedSeasonFetch.has(key)) return;
+    attemptedSeasonFetch.add(key);
+    const loaded = await window.ArchiveAPI.ensureTvSeasons(data.id);
+    if (loaded && loaded.length) renderItem(category, itemSlug);
+    return;
+  }
 
-    const onOutside = (ev) => {
-      if (!popover.contains(ev.target) && ev.target !== statusBtn && !statusBtn.contains(ev.target)) {
-        closeMoviePopover();
-        statusBtn.setAttribute("aria-expanded", "false");
-      }
-    };
-    const onEsc = (ev) => {
-      if (ev.key === "Escape") {
-        closeMoviePopover();
-        statusBtn.setAttribute("aria-expanded", "false");
-      }
-    };
-    document.addEventListener("click", onOutside);
-    document.addEventListener("keydown", onEsc);
-    moviePopoverCleanup = () => {
-      document.removeEventListener("click", onOutside);
-      document.removeEventListener("keydown", onEsc);
-    };
-
-    popover.querySelectorAll("button").forEach((opt) => {
-      opt.addEventListener("click", async (ev) => {
-        ev.stopPropagation();
-        if (opt.dataset.action === "remove") {
-          if (!opt.dataset.armed) {
-            opt.dataset.armed = "1";
-            opt.textContent = "Confirm Remove?";
-            return;
-          }
-          closeMoviePopover();
-          await window.ArchiveAPI.deleteItem(data.id);
-          window.location.href = `/library/${cat.slug}`;
-          return;
-        }
-        closeMoviePopover();
-        statusBtn.setAttribute("aria-expanded", "false");
-        await window.ArchiveAPI.updateItem(data.id, { status: opt.dataset.status });
-        renderItem(cat.slug, data.slug);
-      });
-    });
-  });
+  const target = seasons.find((s) => s.season_number === Number(seasonNumber));
+  if (target && (!Array.isArray(target.episodes) || !target.episodes.length)) {
+    const key = `${data.id}:s${target.season_number}`;
+    if (attemptedSeasonFetch.has(key)) return;
+    attemptedSeasonFetch.add(key);
+    const eps = await window.ArchiveAPI.loadSeasonEpisodes(data.id, target.season_number);
+    if (eps && eps.length) renderItem(category, itemSlug);
+  }
 }
 
 async function renderItem(category, itemSlug) {
   closeFilterDrawer();
-  closeMoviePopover();
+  closeStatusPopover();
   currentFilterScope = null;
   ArchiveUI.setFilterToggleHandler(null);
 
@@ -1079,167 +1044,218 @@ async function renderItem(category, itemSlug) {
   const data = await window.ArchiveAPI.fetchItemBySlug(category, itemSlug);
   if (!data) { root.innerHTML = `<div class="folder-empty">ITEM NOT FOUND</div>`; return; }
 
-  const [logs, lists] = await Promise.all([
-    window.ArchiveAPI.fetchLogs(data.id),
-    window.ArchiveAPI.fetchLists(),
-  ]);
-
-  if (category === "movies" || data.media_type === "movie") {
-    renderMovieDetail(root, data, cat, color, arch, logs);
-    return;
-  }
-
+  const logs = await window.ArchiveAPI.fetchLogs(data.id);
   const mediaKey = data.media_type || cat.slug;
-  const allowedStatuses = window.getAllowedStatuses(mediaKey);
-  const statusLbl = window.getStatusLabel(mediaKey, data.status);
-  const assignedIds = new Set(data.list_ids || []);
-  const unitText = data.unit_label ? ` ${data.unit_label}` : "";
-  const overview = data.overview || data.metadata?.description || "";
-  const isRestricted = mediaKey === "movie" || mediaKey === "movies" || mediaKey === "video" || mediaKey === "youtube";
+  const aspectKey = resolveDetailAspectKey(data, cat);
+  const ratioClass = window.getMediaAspectRatio(aspectKey).className;
+  const isLandscape = aspectKey === "youtube" || aspectKey === "article";
+  const isShort = aspectKey === "youtube_short";
 
-  const isHorizontal = arch.gridStyle === "horizontal";
-  const ratioClass = window.getMediaAspectRatio(mediaKey).className;
-  const frameBg = isHorizontal ? "background-color:#000;" : `background-color:${color}22;`;
+  const allowedStatuses = window.getAllowedStatuses(aspectKey === "youtube_short" ? "youtube" : mediaKey);
+  const statusNorm = window.ArchiveConfigHelpers.normalizeStatus(data.status);
+  const statusLbl = window.getStatusLabel(aspectKey === "youtube_short" ? "youtube" : mediaKey, statusNorm);
+  const displayYear = data.year || (data.release_date ? String(data.release_date).slice(0, 4) : "");
+  const dateRaw = statusNorm !== "future" ? (data.completed_at || data.last_watched_at || "") : "";
+  const dateText = formatDetailDate(dateRaw);
+
+  const creatorLabel = detailCreatorLabel(aspectKey, cat.slug);
+  const creatorText = Array.isArray(data.creators) && data.creators.length ? data.creators.join(", ") : "";
+  const sizeFact = detailSizeFact(data, aspectKey);
+  const genresText = Array.isArray(data.genres) && data.genres.length ? data.genres.join(", ") : "";
+  const synopsisText = String(data.overview || data.metadata?.description || "").trim();
+  const hasFacts = Boolean(creatorText || sizeFact || genresText || data.source_url);
+  const showSourceLink = Boolean(data.source_url && /^https?:\/\//i.test(data.source_url));
+  const openLinkLabel = aspectKey === "youtube" || aspectKey === "youtube_short" ? "Watch on YouTube" : "Open Link";
 
   root.innerHTML = `
-    <div class="flex items-center justify-end mb-4">
-      <div id="item-edit"></div>
-    </div>
-    <div class="flex flex-row items-start gap-4 mb-6">
-      <div class="poster-frame curved-card ${isHorizontal ? "w-44 md:w-64" : "w-28 md:w-36"} ${ratioClass} art-fallback shrink-0 flex items-center justify-center overflow-hidden" style="${frameBg}">
-        ${posterImgHTML(data, cat, color, "text-4xl")}
-        ${ArchiveUI.posterEditButtonHTML()}
-      </div>
-      <div class="flex-grow min-w-0">
-        <span class="font-meta-mono text-[10px] uppercase" style="color:${color}">${ArchiveUI.esc(cat.label)}${data.year ? " / " + ArchiveUI.esc(data.year) : ""}${data.is_manual ? " / MANUAL" : ""}</span>
-        <h1 class="font-headline-md text-primary mt-1 mb-3">${ArchiveUI.esc(data.title)}</h1>
-        <div id="status-editor" class="mb-2">
-          <button id="status-pill-btn" class="status-pill active inline-flex items-center gap-1">${ArchiveUI.esc(statusLbl)} <span class="material-symbols-outlined text-sm">expand_more</span></button>
+    ${ArchiveUI.edgeEditTabHTML()}
+    <div class="detail-wrap">
+      <div class="detail-hero ${isLandscape ? "is-landscape" : ""}">
+        <div class="detail-poster-frame ${isLandscape ? "is-landscape" : isShort ? "is-short" : ""} ${ratioClass}">
+          ${posterImgHTML(data, cat, color, "text-4xl")}
+          ${ArchiveUI.posterEditButtonHTML()}
         </div>
-        <div class="flex flex-wrap gap-2 mt-2">
-          ${data.score !== null && data.score !== undefined ? `<span class="metric-chip" style="border-color:#FFFF00;color:#FFFF00;">SCORE ${data.score}/10</span>` : ""}
-          <span class="metric-chip">PROGRESS ${data.progress || 0}${data.total_units ? " / " + data.total_units : ""}${unitText}</span>
-          <button id="bump-progress-btn" class="brut-btn-sm" title="Increment progress">+1</button>
-          <span class="metric-chip">REPEATS ${data.repeats || 0}</span>
-          <button id="bump-repeat-btn" class="brut-btn-sm" title="Log repeat">+1 Repeat</button>
+        <div class="detail-info-col">
+          <h1 class="detail-title">${ArchiveUI.esc(data.title)}${displayYear ? ` <span class="title-year">(${ArchiveUI.esc(displayYear)})</span>` : ""}</h1>
+          <div class="detail-status-row">
+            <div class="detail-status-wrap">
+              <button type="button" id="detail-status-btn" class="detail-status-btn" aria-haspopup="menu" aria-expanded="false">
+                <span>${ArchiveUI.esc(statusLbl)}</span>
+                <span class="material-symbols-outlined">expand_more</span>
+              </button>
+            </div>
+            ${dateText ? `<span class="detail-status-date">${ArchiveUI.esc(dateText)}</span>` : ""}
+          </div>
+          ${(hasFacts || synopsisText) ? `
+          <div class="detail-meta-box">
+            ${hasFacts ? `
+            <div class="detail-meta-facts">
+              ${creatorText ? `<div class="detail-meta-line"><span class="detail-meta-key">${ArchiveUI.esc(creatorLabel)}</span>${ArchiveUI.esc(creatorText)}</div>` : ""}
+              ${sizeFact ? `<div class="detail-meta-line"><span class="detail-meta-key">${ArchiveUI.esc(sizeFact[0])}</span>${ArchiveUI.esc(sizeFact[1])}</div>` : ""}
+              ${genresText ? `<div class="detail-meta-line"><span class="detail-meta-key">Genres</span>${ArchiveUI.esc(genresText)}</div>` : ""}
+              ${showSourceLink ? `<a href="${ArchiveUI.esc(data.source_url)}" target="_blank" rel="noopener noreferrer" class="detail-source-link">${ArchiveUI.esc(openLinkLabel)}</a>` : ""}
+            </div>` : ""}
+            ${synopsisText ? `<p class="detail-synopsis detail-synopsis-desktop">${ArchiveUI.esc(synopsisText)}</p>` : ""}
+          </div>` : ""}
         </div>
-        ${dateBadgesHTML(data, cat.slug)}
       </div>
+
+      ${(synopsisText && !isLandscape) ? `<div class="detail-meta-box detail-synopsis-mobile"><p class="detail-synopsis">${ArchiveUI.esc(synopsisText)}</p></div>` : ""}
+
+      ${data.notes ? `<div class="detail-note-box"><div class="detail-meta-key mb-1">Notes</div><p class="font-body-md text-primary text-sm whitespace-pre-wrap">${ArchiveUI.esc(data.notes)}</p></div>` : ""}
+
+      ${renderSeasonTrackerHTML(data)}
+
+      ${arch.log?.enabled !== false ? `
+      <section class="detail-thoughts-section">
+        <div class="detail-thoughts-head">
+          <h3 class="font-headline-md text-primary uppercase text-base">Thoughts</h3>
+          ${ArchiveUI.addLogButtonHTML()}
+        </div>
+        <div class="detail-thoughts-box">
+          <div id="log-list">${logs.length ? logs.map(detailThoughtHTML).join("") : `<div class="detail-thoughts-empty">NO THOUGHTS YET</div>`}</div>
+        </div>
+      </section>` : ""}
     </div>
-
-    ${overview ? `<p class="font-body-md text-surface-variant text-sm mb-3 max-w-prose">${ArchiveUI.esc(overview)}</p>` : ""}
-    ${data.notes ? `<div class="curved-card p-4 mb-4"><div class="font-meta-mono text-[9px] uppercase text-surface-variant mb-1">Personal Notes</div><p class="font-body-md text-primary text-sm whitespace-pre-wrap">${ArchiveUI.esc(data.notes)}</p></div>` : ""}
-    ${extraMetaHTML(data)}
-
-    ${lists.length ? `
-    <section class="mt-6">
-      <div class="font-meta-mono text-[9px] uppercase text-surface-variant tracking-wide mb-2">Custom Lists</div>
-      <div class="flex flex-wrap gap-2">
-        ${lists.map((l) => `<button class="list-chip js-item-list-toggle ${assignedIds.has(l.id) ? "active" : ""}" data-list-id="${ArchiveUI.esc(l.id)}">${ArchiveUI.esc(l.name)}</button>`).join("")}
-      </div>
-    </section>` : ""}
-
-    ${tvSeasonsHTML(data)}
-
-    ${arch.log?.enabled ? `
-    <section class="mt-8 mb-8">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="font-headline-md text-primary uppercase">${ArchiveUI.esc(arch.log.label)}</h3>
-        ${ArchiveUI.addLogButtonHTML()}
-      </div>
-      <div id="log-list">${logs.length ? logs.map(logEntryHTML).join("") : `<div class="folder-empty">NOTHING LOGGED YET</div>`}</div>
-    </section>` : ""}
   `;
 
   window.ArchiveAPI.hydratePostersIn(root);
-
   window.onArchiveLogAdded = () => renderItem(category, itemSlug);
-  ArchiveUI.wireAddLogButton(data.id, arch.log);
-  document.getElementById("item-edit").innerHTML = ArchiveUI.editButtonHTML();
-  ArchiveUI.wireEditButton(data, category);
-  ArchiveUI.wirePosterEdit(data.id, () => renderItem(category, itemSlug));
   window.onArchiveItemAdded = () => renderItem(category, itemSlug);
+  ArchiveUI.wireAddLogButton(data.id, arch.log);
+  ArchiveUI.wireEditButton(data, cat.slug);
+  ArchiveUI.wirePosterEdit(data.id, () => renderItem(category, itemSlug));
 
-  document.getElementById("bump-progress-btn")?.addEventListener("click", async () => {
-    const next = (data.progress || 0) + 1;
-    await window.ArchiveAPI.updateItem(data.id, { progress: next });
-    renderItem(category, itemSlug);
-  });
-  document.getElementById("bump-repeat-btn")?.addEventListener("click", async () => {
-    const next = (data.repeats || 0) + 1;
-    await window.ArchiveAPI.updateItem(data.id, { repeats: next });
-    renderItem(category, itemSlug);
-  });
+  // Floating status popover (never stretches poster or pushes layout)
+  const statusBtn = document.getElementById("detail-status-btn");
+  statusBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const existing = document.getElementById("detail-status-popover");
+    if (existing) {
+      closeStatusPopover();
+      statusBtn.setAttribute("aria-expanded", "false");
+      return;
+    }
 
-  if (allowedStatuses.length > 1) {
-    document.getElementById("status-pill-btn")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const existing = document.getElementById("status-dropdown");
-      if (existing) { existing.remove(); return; }
-      const dropdown = document.createElement("div");
-      dropdown.id = "status-dropdown";
-      dropdown.className = "curved-card p-2 mt-2 flex flex-col gap-1 max-w-xs";
-      dropdown.innerHTML = allowedStatuses.map((s) =>
-        `<button class="status-pill ${s.value === data.status ? "active" : ""} text-left" data-status="${s.value}">${ArchiveUI.esc(s.label)}</button>`
-      ).join("") + (isRestricted ? `<button class="status-pill status-pill-remove text-left" data-action="remove">Remove / Not in list</button>` : "");
-      document.getElementById("status-editor").appendChild(dropdown);
-      dropdown.querySelectorAll("button").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          if (btn.dataset.action === "remove") {
-            if (!btn.dataset.armed) {
-              btn.dataset.armed = "1";
-              btn.textContent = "Confirm Remove?";
-              return;
-            }
-            await window.ArchiveAPI.deleteItem(data.id);
-            window.location.href = `/library/${category}`;
+    const popover = document.createElement("div");
+    popover.id = "detail-status-popover";
+    popover.className = "detail-status-popover";
+    popover.setAttribute("role", "menu");
+    popover.innerHTML = allowedStatuses.map((s) =>
+      `<button type="button" role="menuitem" class="detail-popover-opt ${s.value === statusNorm ? "active" : ""}" data-status="${s.value}">${ArchiveUI.esc(s.label)}</button>`
+    ).join("")
+      + `<div class="detail-popover-divider"></div>`
+      + `<button type="button" role="menuitem" class="detail-popover-opt danger" data-action="remove">Remove</button>`;
+
+    statusBtn.parentElement.appendChild(popover);
+    statusBtn.setAttribute("aria-expanded", "true");
+
+    const onOutside = (ev) => {
+      if (!popover.contains(ev.target) && ev.target !== statusBtn && !statusBtn.contains(ev.target)) {
+        closeStatusPopover();
+        statusBtn.setAttribute("aria-expanded", "false");
+      }
+    };
+    const onEsc = (ev) => {
+      if (ev.key === "Escape") {
+        closeStatusPopover();
+        statusBtn.setAttribute("aria-expanded", "false");
+      }
+    };
+    document.addEventListener("click", onOutside);
+    document.addEventListener("keydown", onEsc);
+    statusPopoverCleanup = () => {
+      document.removeEventListener("click", onOutside);
+      document.removeEventListener("keydown", onEsc);
+    };
+
+    popover.querySelectorAll("button").forEach((opt) => {
+      opt.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        if (opt.dataset.action === "remove") {
+          if (!opt.dataset.armed) {
+            opt.dataset.armed = "1";
+            opt.textContent = "Confirm Remove?";
             return;
           }
-          await window.ArchiveAPI.updateItem(data.id, { status: btn.dataset.status });
-          renderItem(category, itemSlug);
-        });
+          closeStatusPopover();
+          await window.ArchiveAPI.deleteItem(data.id);
+          window.location.href = `/library/${cat.slug}`;
+          return;
+        }
+        closeStatusPopover();
+        statusBtn.setAttribute("aria-expanded", "false");
+        await window.ArchiveAPI.updateItem(data.id, { status: opt.dataset.status });
+        renderItem(category, itemSlug);
       });
     });
-  }
+  });
 
-  root.querySelectorAll(".js-item-list-toggle").forEach((btn) => btn.addEventListener("click", async () => {
-    const lid = btn.dataset.listId;
-    const set = new Set(data.list_ids || []);
-    if (set.has(lid)) set.delete(lid);
-    else set.add(lid);
-    await window.ArchiveAPI.setItemLists(data.id, [...set]);
-    renderItem(category, itemSlug);
-  }));
-
+  // TV & Anime Season & Episode controls
   document.getElementById("load-tv-seasons-btn")?.addEventListener("click", async (e) => {
     e.currentTarget.textContent = "Loading...";
+    attemptedSeasonFetch.delete(`${data.id}:all`);
     await window.ArchiveAPI.ensureTvSeasons(data.id);
     renderItem(category, itemSlug);
   });
 
-  root.querySelectorAll(".js-season-mark-all").forEach((btn) => btn.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    const sNum = Number(btn.dataset.season);
-    const watched = btn.dataset.watched === "1";
-    await window.ArchiveAPI.markSeasonWatched(data.id, sNum, watched);
-    renderItem(category, itemSlug);
-  }));
+  root.querySelectorAll(".js-season-tab").forEach((tab) => {
+    tab.addEventListener("click", async () => {
+      const sNum = Number(tab.dataset.season);
+      activeSeasonByItem.set(data.id, sNum);
+      await renderItem(category, itemSlug);
+    });
+  });
 
-  root.querySelectorAll(".js-season-toggle").forEach((head) => head.addEventListener("click", async () => {
-    const sNum = Number(head.dataset.season);
-    const key = `${data.id}:${sNum}`;
-    const nextOpen = !(openSeasonsMap.get(key) === true);
-    openSeasonsMap.set(key, nextOpen);
-    if (nextOpen) {
-      await window.ArchiveAPI.loadSeasonEpisodes(data.id, sNum);
-    }
-    renderItem(category, itemSlug);
-  }));
+  root.querySelectorAll(".js-season-mark-all").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const sNum = Number(btn.dataset.season);
+      const watched = btn.dataset.watched === "1";
+      const fallbackCount = Number(btn.dataset.fallbackCount || 0);
+      await window.ArchiveAPI.markSeasonWatched(data.id, sNum, watched, fallbackCount);
+      renderItem(category, itemSlug);
+    });
+  });
 
-  root.querySelectorAll(".js-ep-toggle").forEach((cb) => cb.addEventListener("change", async () => {
-    await window.ArchiveAPI.toggleEpisodeWatched(data.id, Number(cb.dataset.season), Number(cb.dataset.ep));
+  const handleEpisodeToggle = async (el) => {
+    const sNum = Number(el.dataset.season);
+    const eNum = Number(el.dataset.ep);
+    await window.ArchiveAPI.toggleEpisodeWatched(data.id, sNum, eNum);
     renderItem(category, itemSlug);
-  }));
+  };
+  root.querySelectorAll(".js-ep-toggle").forEach((btn) => {
+    btn.addEventListener("click", () => handleEpisodeToggle(btn));
+  });
+  root.querySelectorAll(".js-ep-toggle-area").forEach((area) => {
+    area.addEventListener("click", () => handleEpisodeToggle(area));
+  });
+
+  root.querySelectorAll(".js-ep-note").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const code = btn.dataset.code;
+      const epTitle = btn.dataset.epTitle || "";
+      const currentVal = data.progress_map?.episode_notes?.[code] || "";
+      ArchiveUI.openThoughtSheet({
+        title: code,
+        subtitle: epTitle,
+        value: currentVal,
+        placeholder: `Thoughts on ${code}...`,
+        showClear: Boolean(currentVal),
+        onSave: async (text) => {
+          await window.ArchiveAPI.saveEpisodeNote(data.id, code, text);
+          renderItem(category, itemSlug);
+        },
+        onClear: async () => {
+          await window.ArchiveAPI.saveEpisodeNote(data.id, code, "");
+          renderItem(category, itemSlug);
+        },
+      });
+    });
+  });
+
+  // Trigger lazy episode title lookup in background for active season
+  const activeSeasonNum = activeSeasonByItem.get(data.id);
+  maybeLazyFetchEpisodes(data, category, itemSlug, activeSeasonNum).catch(() => {});
 }
 
 // ---------------- Keyboard Shortcuts & Resize ----------------
@@ -1261,9 +1277,13 @@ function wireKeyboardShortcuts() {
     if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
 
     const modal = document.getElementById("add-modal");
+    const editSheet = document.getElementById("edit-sheet");
+    const thoughtSheet = document.getElementById("thought-sheet");
     const search = document.getElementById("search-overlay");
     if (filterDrawerOpen) return;
     if (modal && !modal.classList.contains("hidden")) return;
+    if (editSheet && editSheet.classList.contains("open")) return;
+    if (thoughtSheet && thoughtSheet.classList.contains("open")) return;
     if (search && !search.classList.contains("hidden")) return;
 
     e.preventDefault();

@@ -154,6 +154,101 @@ window.ArchiveAPI = (function () {
     }));
   }
 
+  function episodeCode(seasonNumber, episodeNumber) {
+    const s = String(Math.max(0, Number(seasonNumber) || 0)).padStart(2, "0");
+    const e = String(Math.max(1, Number(episodeNumber) || 1)).padStart(2, "0");
+    return `S${s}E${e}`;
+  }
+
+  function normalizeEpisodeNotes(rawNotes) {
+    const out = {};
+    if (!rawNotes || typeof rawNotes !== "object") return out;
+    for (const [k, v] of Object.entries(rawNotes)) {
+      const code = String(k || "").trim().toUpperCase();
+      const text = typeof v === "string" ? v.trim() : "";
+      if (code && text) out[code] = text;
+    }
+    return out;
+  }
+
+  function syncSeasonsAndProgressMap(rawSeasons, rawProgressMap) {
+    const seasons = normalizeSeasonArray(rawSeasons);
+    const byNum = new Map(seasons.map((s) => [s.season_number, s]));
+    const pm = rawProgressMap && typeof rawProgressMap === "object" ? rawProgressMap : {};
+
+    // Pull any watched episodes recorded inside progress_map back into seasons[]
+    if (pm.seasons && typeof pm.seasons === "object") {
+      for (const [k, val] of Object.entries(pm.seasons)) {
+        const sNum = Number(k);
+        if (!Number.isFinite(sNum) || sNum < 1) continue;
+        const incoming = Array.isArray(val) ? val : (Array.isArray(val?.watched) ? val.watched : []);
+        const clean = [...new Set(incoming.map(Number).filter((n) => Number.isFinite(n) && n >= 1))].sort((a, b) => a - b);
+        if (!byNum.has(sNum)) {
+          const entry = {
+            season_number: sNum,
+            name: `Season ${sNum}`,
+            episode_count: clean.length,
+            air_date: null,
+            poster_url: null,
+            watched_episodes: clean,
+            episodes: [],
+          };
+          seasons.push(entry);
+          byNum.set(sNum, entry);
+        } else {
+          const target = byNum.get(sNum);
+          target.watched_episodes = [...new Set([...(target.watched_episodes || []), ...clean])].sort((a, b) => a - b);
+        }
+      }
+    }
+
+    if (Array.isArray(pm.specials) && pm.specials.length) {
+      const cleanSpec = [...new Set(pm.specials.map(Number).filter((n) => Number.isFinite(n) && n >= 1))].sort((a, b) => a - b);
+      if (!byNum.has(0)) {
+        const entry = {
+          season_number: 0,
+          name: "Specials",
+          episode_count: cleanSpec.length,
+          air_date: null,
+          poster_url: null,
+          watched_episodes: cleanSpec,
+          episodes: [],
+        };
+        seasons.push(entry);
+        byNum.set(0, entry);
+      } else {
+        const target = byNum.get(0);
+        target.watched_episodes = [...new Set([...(target.watched_episodes || []), ...cleanSpec])].sort((a, b) => a - b);
+      }
+    }
+
+    seasons.sort((a, b) => a.season_number - b.season_number);
+
+    // Mirror seasons[] cleanly into progress_map
+    const nextSeasonsMap = {};
+    let specials = [];
+    let episodesWatched = 0;
+
+    for (const s of seasons) {
+      const watched = [...new Set((s.watched_episodes || []).map(Number).filter((n) => Number.isFinite(n) && n >= 1))].sort((a, b) => a - b);
+      s.watched_episodes = watched;
+      episodesWatched += watched.length;
+      if (s.season_number === 0) {
+        specials = watched;
+      } else if (s.season_number > 0) {
+        nextSeasonsMap[String(s.season_number)] = { watched };
+      }
+    }
+
+    const progressMap = {
+      seasons: nextSeasonsMap,
+      specials,
+      episode_notes: normalizeEpisodeNotes(pm.episode_notes),
+    };
+
+    return { seasons, progressMap, episodesWatched };
+  }
+
   function normalizeItem(raw = {}) {
     const cat = categoryFor(raw.category) || categoryForMediaType(raw.media_type) || cats[0];
     const mediaType = raw.media_type || CATEGORY_TO_MEDIA_TYPE[cat.slug] || cat.slug;
@@ -161,9 +256,10 @@ window.ArchiveAPI = (function () {
     const updatedAt = raw.updated_at || createdAt;
     const overview = raw.overview ?? raw.metadata?.description ?? "";
     const status = normalizeStatus(raw.status);
-    const seasons = mediaType === "tv" || Array.isArray(raw.seasons)
-      ? normalizeSeasonArray(raw.seasons)
-      : [];
+    const isEpisodic = mediaType === "tv" || mediaType === "anime" || Array.isArray(raw.seasons) || Boolean(raw.progress_map);
+    const { seasons, progressMap, episodesWatched } = isEpisodic
+      ? syncSeasonsAndProgressMap(raw.seasons, raw.progress_map)
+      : { seasons: [], progressMap: { seasons: {}, specials: [], episode_notes: {} }, episodesWatched: 0 };
     const genres = toStringArray(raw.genres ?? raw.metadata?.genres);
     const creators = toStringArray(raw.creators ?? raw.metadata?.creators);
     const totalUnits = raw.total_units !== undefined
@@ -176,16 +272,18 @@ window.ArchiveAPI = (function () {
       ? raw.metadata.external_ids
       : {};
 
-    const isYouTube = raw.source === "youtube" || mediaType === "video" || cat.slug === "youtube" || /youtu\.?be/i.test(raw.source_url || "");
+    const isYouTube = raw.source === "youtube" || mediaType === "video" || mediaType === "youtube_short" || cat.slug === "youtube" || /youtu\.?be/i.test(raw.source_url || "");
     const defaultAspect = isYouTube
-      ? "landscape"
-      : (["music", "podcasts", "boardgame", "boardgames"].includes(mediaType) || ["music", "podcasts", "boardgames"].includes(cat.slug))
+      ? (/\/shorts\//i.test(raw.source_url || "") || mediaType === "youtube_short" ? "portrait" : "landscape")
+      : (["music", "podcasts", "podcast", "boardgame", "boardgames"].includes(mediaType) || ["music", "podcasts", "boardgames"].includes(cat.slug))
       ? "square"
       : "portrait";
     const aspectHint = ["landscape", "portrait", "square"].includes(raw.aspect_hint)
       ? raw.aspect_hint
       : defaultAspect;
     const sourceUrl = raw.source_url || raw.metadata?.source_url || "";
+    const rawProgress = parseIntOrNull(raw.progress) ?? 0;
+    const derivedEpisodesWatched = isEpisodic ? Math.max(episodesWatched, 0) : 0;
 
     return {
       id: raw.id || makeId("item"),
@@ -211,7 +309,7 @@ window.ArchiveAPI = (function () {
       is_manual: Boolean(raw.is_manual || raw.source === "manual"),
       status,
       score: parseScore(raw.score),
-      progress: parseIntOrNull(raw.progress) ?? 0,
+      progress: rawProgress,
       total_units: totalUnits,
       unit_label: unitLabel,
       repeats: parseIntOrNull(raw.repeats) ?? 0,
@@ -224,6 +322,11 @@ window.ArchiveAPI = (function () {
       notes: raw.notes ?? raw.note ?? "",
       list_ids: Array.isArray(raw.list_ids) ? [...new Set(raw.list_ids.filter(Boolean))] : [],
       seasons,
+      progress_map: progressMap,
+      derived: {
+        ...(raw.derived && typeof raw.derived === "object" ? raw.derived : {}),
+        episodes_watched: derivedEpisodesWatched,
+      },
       metadata: {
         ...(raw.metadata || {}),
         description: overview ? String(overview) : "",
@@ -1076,6 +1179,19 @@ window.ArchiveAPI = (function () {
     }
   }
 
+  async function fetchEpisodesFromSimkl(simklId, mediaType = "tv") {
+    if (!simklId) return { seasons: [] };
+    try {
+      const base = cfg.FETCH_EPISODES_ENDPOINT || "/api/fetch-episodes";
+      const kind = String(mediaType).toLowerCase() === "anime" ? "anime" : "tv";
+      const res = await fetch(`${base}?simkl=${encodeURIComponent(simklId)}&type=${encodeURIComponent(kind)}`);
+      return res.ok ? await res.json() : { seasons: [] };
+    } catch (e) {
+      console.warn("[Archive] Simkl episodes fetch failed:", e);
+      return { seasons: [] };
+    }
+  }
+
   // Compresses image File/Blob to WebP and uploads to Drive if connected
   async function uploadPoster(file, { itemId = null, replaceDriveId = null, deleteOldCustom = false } = {}) {
     if (!file) return { ok: false, error: "No file selected." };
@@ -1267,82 +1383,166 @@ window.ArchiveAPI = (function () {
     return { ok: true, data: [payload] };
   }
 
-  // ---------------- TV Seasons & Episodes tracking ----------------
+  // ---------------- TV & Anime Seasons & Episodes tracking ----------------
   async function ensureTvSeasons(itemId) {
     const item = await fetchItemById(itemId);
-    if (!item || item.media_type !== "tv" || !item.external_id) return item?.seasons || [];
+    if (!item || (item.media_type !== "tv" && item.media_type !== "anime")) return item?.seasons || [];
 
-    const source = item.source || "tmdb";
-    if (source !== "tmdb") return item.seasons || [];
+    const tmdbId = item.external_ids?.tmdb || (item.source === "tmdb" ? item.external_id : "");
+    const simklId = item.external_ids?.simkl || (item.source === "simkl" ? item.external_id : "");
 
-    const detailsRes = await fetchMetadataDetails("tmdb", "tv", item.external_id);
-    const details = detailsRes?.result;
-    if (!details || !Array.isArray(details.seasons)) return item.seasons || [];
+    if (tmdbId) {
+      const detailsRes = await fetchMetadataDetails("tmdb", "tv", tmdbId);
+      const details = detailsRes?.result;
+      if (details && Array.isArray(details.seasons) && details.seasons.length) {
+        const existingByNum = new Map((item.seasons || []).map((s) => [s.season_number, s]));
+        const mergedSeasons = details.seasons
+          .filter((s) => s.season_number >= 0)
+          .map((s) => {
+            const prev = existingByNum.get(s.season_number);
+            return {
+              season_number: s.season_number,
+              name: s.name || (s.season_number === 0 ? "Specials" : `Season ${s.season_number}`),
+              episode_count: s.episode_count ?? 0,
+              air_date: s.air_date || null,
+              poster_url: s.poster_url || null,
+              watched_episodes: prev?.watched_episodes || [],
+              episodes: prev?.episodes || [],
+            };
+          });
 
-    const existingByNum = new Map((item.seasons || []).map((s) => [s.season_number, s]));
-    const mergedSeasons = details.seasons
-      .filter((s) => s.season_number >= 0)
-      .map((s) => {
-        const prev = existingByNum.get(s.season_number);
-        return {
-          season_number: s.season_number,
-          name: s.name || `Season ${s.season_number}`,
-          episode_count: s.episode_count ?? 0,
-          air_date: s.air_date || null,
-          poster_url: s.poster_url || null,
-          watched_episodes: prev?.watched_episodes || [],
-          episodes: prev?.episodes || [],
-        };
-      });
+        const totalUnits = details.total_units || mergedSeasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + (s.episode_count || 0), 0);
 
-    const totalUnits = details.total_units || mergedSeasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + (s.episode_count || 0), 0);
+        await updateItem(
+          itemId,
+          {
+            seasons: mergedSeasons,
+            total_units: totalUnits || item.total_units,
+            unit_label: "ep",
+            external_ids: { ...(item.external_ids || {}), ...(details.external_ids || {}) },
+            genres: item.genres.length ? item.genres : (details.genres || []),
+            creators: item.creators.length ? item.creators : (details.creators || []),
+            overview: item.overview || details.overview || "",
+          },
+          { silent: true }
+        );
+        return mergedSeasons;
+      }
+    }
 
-    await updateItem(
-      itemId,
-      {
-        seasons: mergedSeasons,
-        total_units: totalUnits || item.total_units,
-        unit_label: "ep",
-        external_ids: { ...(item.external_ids || {}), ...(details.external_ids || {}) },
-        genres: item.genres.length ? item.genres : (details.genres || []),
-        creators: item.creators.length ? item.creators : (details.creators || []),
-        overview: item.overview || details.overview || "",
-      },
-      { silent: true }
-    );
-    return mergedSeasons;
+    if (simklId) {
+      const simklRes = await fetchEpisodesFromSimkl(simklId, item.media_type);
+      const remoteSeasons = Array.isArray(simklRes?.seasons) ? simklRes.seasons : [];
+      if (remoteSeasons.length) {
+        const existingByNum = new Map((item.seasons || []).map((s) => [s.season_number, s]));
+        const mergedSeasons = remoteSeasons.map((s) => {
+          const prev = existingByNum.get(s.season_number);
+          return {
+            season_number: s.season_number,
+            name: s.name || (s.season_number === 0 ? "Specials" : `Season ${s.season_number}`),
+            episode_count: s.episode_count || s.episodes?.length || 0,
+            air_date: s.air_date || prev?.air_date || null,
+            poster_url: s.poster_url || prev?.poster_url || null,
+            watched_episodes: prev?.watched_episodes || [],
+            episodes: Array.isArray(s.episodes) && s.episodes.length ? s.episodes : (prev?.episodes || []),
+          };
+        });
+        // Preserve any watched-only season not returned by remote
+        for (const prev of item.seasons || []) {
+          if (!mergedSeasons.some((m) => m.season_number === prev.season_number)) {
+            mergedSeasons.push(prev);
+          }
+        }
+        mergedSeasons.sort((a, b) => a.season_number - b.season_number);
+        const totalUnits = mergedSeasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + (s.episode_count || 0), 0);
+        await updateItem(
+          itemId,
+          { seasons: mergedSeasons, total_units: totalUnits || item.total_units, unit_label: "ep" },
+          { silent: true }
+        );
+        return mergedSeasons;
+      }
+    }
+
+    return item.seasons || [];
   }
 
   async function loadSeasonEpisodes(itemId, seasonNumber) {
     const item = await fetchItemById(itemId);
-    if (!item || !item.external_id) return [];
+    if (!item) return [];
     const targetNum = Number(seasonNumber);
     const existing = (item.seasons || []).find((s) => s.season_number === targetNum);
     if (existing && Array.isArray(existing.episodes) && existing.episodes.length) {
       return existing.episodes;
     }
 
-    const res = await fetchSeasonEpisodes(item.external_id, targetNum);
-    const seasonData = res?.season;
-    if (!seasonData || !Array.isArray(seasonData.episodes)) return [];
+    const tmdbId = item.external_ids?.tmdb || (item.source === "tmdb" ? item.external_id : "");
+    const simklId = item.external_ids?.simkl || (item.source === "simkl" ? item.external_id : "");
 
-    const nextSeasons = (item.seasons || []).map((s) => {
-      if (s.season_number !== targetNum) return s;
-      return {
-        ...s,
-        name: seasonData.name || s.name,
-        episode_count: seasonData.episode_count ?? seasonData.episodes.length,
-        air_date: seasonData.air_date || s.air_date,
-        episodes: seasonData.episodes,
-      };
-    });
+    if (tmdbId) {
+      const res = await fetchSeasonEpisodes(tmdbId, targetNum);
+      const seasonData = res?.season;
+      if (seasonData && Array.isArray(seasonData.episodes) && seasonData.episodes.length) {
+        let found = false;
+        const nextSeasons = (item.seasons || []).map((s) => {
+          if (s.season_number !== targetNum) return s;
+          found = true;
+          return {
+            ...s,
+            name: seasonData.name || s.name,
+            episode_count: seasonData.episode_count ?? seasonData.episodes.length,
+            air_date: seasonData.air_date || s.air_date,
+            episodes: seasonData.episodes,
+          };
+        });
+        if (!found) {
+          nextSeasons.push({
+            season_number: targetNum,
+            name: seasonData.name || (targetNum === 0 ? "Specials" : `Season ${targetNum}`),
+            episode_count: seasonData.episode_count ?? seasonData.episodes.length,
+            air_date: seasonData.air_date || null,
+            poster_url: seasonData.poster_url || null,
+            watched_episodes: [],
+            episodes: seasonData.episodes,
+          });
+        }
+        await updateItem(itemId, { seasons: nextSeasons }, { silent: true });
+        return seasonData.episodes;
+      }
+    }
 
-    await updateItem(itemId, { seasons: nextSeasons }, { silent: true });
-    return seasonData.episodes;
+    if (simklId) {
+      const seasons = await ensureTvSeasons(itemId);
+      const matched = (seasons || []).find((s) => s.season_number === targetNum);
+      return matched?.episodes || [];
+    }
+
+    return [];
   }
 
   function recalcTvProgress(seasons) {
     return (seasons || []).reduce((sum, s) => sum + (Array.isArray(s.watched_episodes) ? s.watched_episodes.length : 0), 0);
+  }
+
+  function buildNextWatchedPatch(item, nextSeasons, didMarkWatched) {
+    const totalWatched = recalcTvProgress(nextSeasons);
+    const todayIso = new Date().toISOString();
+    const todayDate = todayIso.slice(0, 10);
+    const patch = {
+      seasons: nextSeasons,
+      progress: totalWatched,
+      progress_map: item.progress_map,
+      derived: { ...(item.derived || {}), episodes_watched: totalWatched },
+    };
+    if (didMarkWatched) {
+      patch.last_watched_at = todayIso;
+      patch.watched_dates = [...new Set([...(item.watched_dates || []), todayDate])].sort();
+      const normStatus = normalizeStatus(item.status);
+      if (normStatus === "future" || normStatus === "paused") {
+        patch.status = "present";
+      }
+    }
+    return { patch, totalWatched };
   }
 
   async function toggleEpisodeWatched(itemId, seasonNumber, episodeNumber) {
@@ -1351,9 +1551,11 @@ window.ArchiveAPI = (function () {
     const sNum = Number(seasonNumber);
     const eNum = Number(episodeNumber);
     let nowWatched = false;
+    let foundSeason = false;
 
     const nextSeasons = (item.seasons || []).map((s) => {
       if (s.season_number !== sNum) return s;
+      foundSeason = true;
       const set = new Set(s.watched_episodes || []);
       if (set.has(eNum)) {
         set.delete(eNum);
@@ -1365,43 +1567,99 @@ window.ArchiveAPI = (function () {
       return { ...s, watched_episodes: [...set].sort((a, b) => a - b) };
     });
 
-    const totalWatched = recalcTvProgress(nextSeasons);
+    if (!foundSeason) {
+      nowWatched = true;
+      nextSeasons.push({
+        season_number: sNum,
+        name: sNum === 0 ? "Specials" : `Season ${sNum}`,
+        episode_count: Math.max(eNum, 1),
+        air_date: null,
+        poster_url: null,
+        watched_episodes: [eNum],
+        episodes: [],
+      });
+    }
+
+    const { patch, totalWatched } = buildNextWatchedPatch(item, nextSeasons, nowWatched);
     await updateItem(
       itemId,
-      { seasons: nextSeasons, progress: totalWatched },
+      patch,
       {
         historyAction: "progress_updated",
-        historyDetails: `${nowWatched ? "Watched" : "Unwatched"} S${sNum}E${eNum} (${totalWatched} ep total)`,
+        historyDetails: `${nowWatched ? "Watched" : "Unwatched"} ${episodeCode(sNum, eNum)} (${totalWatched} ep total)`,
       }
     );
-    return { seasons: nextSeasons, progress: totalWatched, watched: nowWatched };
+    return { seasons: nextSeasons, progress: totalWatched, watched: nowWatched, status: patch.status || item.status };
   }
 
-  async function markSeasonWatched(itemId, seasonNumber, watched = true) {
+  async function markSeasonWatched(itemId, seasonNumber, watched = true, fallbackCount = 0) {
     const item = await fetchItemById(itemId);
     if (!item) return null;
     const sNum = Number(seasonNumber);
+    let foundSeason = false;
 
     const nextSeasons = (item.seasons || []).map((s) => {
       if (s.season_number !== sNum) return s;
+      foundSeason = true;
       if (!watched) return { ...s, watched_episodes: [] };
-      const count = (s.episodes && s.episodes.length) ? s.episodes.length : (s.episode_count || 0);
+      const count = (s.episodes && s.episodes.length) ? s.episodes.length : (s.episode_count || fallbackCount || 0);
       const allNums = s.episodes && s.episodes.length
         ? s.episodes.map((ep) => ep.episode_number)
         : Array.from({ length: count }, (_, i) => i + 1);
       return { ...s, watched_episodes: allNums };
     });
 
-    const totalWatched = recalcTvProgress(nextSeasons);
+    if (!foundSeason && watched && fallbackCount > 0) {
+      nextSeasons.push({
+        season_number: sNum,
+        name: sNum === 0 ? "Specials" : `Season ${sNum}`,
+        episode_count: fallbackCount,
+        air_date: null,
+        poster_url: null,
+        watched_episodes: Array.from({ length: fallbackCount }, (_, i) => i + 1),
+        episodes: [],
+      });
+    }
+
+    const { patch, totalWatched } = buildNextWatchedPatch(item, nextSeasons, Boolean(watched));
     await updateItem(
       itemId,
-      { seasons: nextSeasons, progress: totalWatched },
+      patch,
       {
         historyAction: "progress_updated",
         historyDetails: `${watched ? "Marked" : "Cleared"} Season ${sNum} (${totalWatched} ep total)`,
       }
     );
-    return { seasons: nextSeasons, progress: totalWatched };
+    return { seasons: nextSeasons, progress: totalWatched, status: patch.status || item.status };
+  }
+
+  async function saveEpisodeNote(itemId, code, noteText) {
+    const item = await fetchItemById(itemId);
+    if (!item) return { ok: false, error: "Item not found." };
+    const cleanCode = String(code || "").trim().toUpperCase();
+    if (!cleanCode) return { ok: false, error: "Invalid episode code." };
+    const cleanNote = String(noteText || "").trim();
+    const prevPm = item.progress_map && typeof item.progress_map === "object"
+      ? item.progress_map
+      : { seasons: {}, specials: [], episode_notes: {} };
+    const nextNotes = { ...(prevPm.episode_notes || {}) };
+    if (cleanNote) nextNotes[cleanCode] = cleanNote;
+    else delete nextNotes[cleanCode];
+
+    const res = await updateItem(
+      itemId,
+      {
+        progress_map: {
+          ...prevPm,
+          episode_notes: nextNotes,
+        },
+      },
+      {
+        historyAction: "edited",
+        historyDetails: cleanNote ? `Saved thought for ${cleanCode}` : `Cleared thought for ${cleanCode}`,
+      }
+    );
+    return res;
   }
 
   // ---------------- Custom Lists CRUD ----------------
@@ -1723,6 +1981,7 @@ window.ArchiveAPI = (function () {
     fetchMetadata,
     fetchMetadataDetails,
     fetchSeasonEpisodes,
+    fetchEpisodesFromSimkl,
     // Posters & sorting helpers
     uploadPoster,
     uploadCustomPoster,
@@ -1735,11 +1994,13 @@ window.ArchiveAPI = (function () {
     repairAnimePosters,
     parseTimestampMs,
     experienceTimestampMs,
-    // TV tracking
+    // TV & Anime tracking
     ensureTvSeasons,
     loadSeasonEpisodes,
     toggleEpisodeWatched,
     markSeasonWatched,
+    saveEpisodeNote,
+    episodeCode,
     // Custom lists
     fetchLists,
     createList,

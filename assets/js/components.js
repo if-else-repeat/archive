@@ -175,16 +175,128 @@ window.ArchiveUI = (function () {
     });
   }
 
-  function editButtonHTML() {
-    return `<button class="brut-btn-sm js-open-edit inline-flex items-center gap-1" aria-label="Edit"><span class="material-symbols-outlined text-base">edit</span> EDIT</button>`;
-  }
-  function wireEditButton(itemData, categorySlug) {
-    document.querySelectorAll(".js-open-edit").forEach((btn) => btn.addEventListener("click", () => openEditModal(itemData, categorySlug)));
+  // ---------------- global auto-growing textarea helper ----------------
+  function autoResizeTextarea(el) {
+    if (!el || el.tagName !== "TEXTAREA") return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
   }
 
-  // ---------------- shared add/edit modal ----------------
+  function autoResizeTextareas(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    scope.querySelectorAll("textarea").forEach(autoResizeTextarea);
+  }
+
+  function ensureTextareaAutoResizeWired() {
+    if (document.documentElement.dataset.textareaAutoResizeWired) return;
+    document.documentElement.dataset.textareaAutoResizeWired = "1";
+    document.addEventListener("input", (e) => {
+      if (e.target && e.target.tagName === "TEXTAREA") {
+        autoResizeTextarea(e.target);
+      }
+    });
+  }
+
+  // ---------------- external platform links builder ----------------
+  function extractYouTubeId(raw) {
+    if (!raw) return "";
+    const str = String(raw).trim();
+    const m = str.match(/(?:youtube\.com\/(?:watch\?.*?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i);
+    if (m) return m[1];
+    return /^[A-Za-z0-9_-]{11}$/.test(str) ? str : "";
+  }
+
+  function buildExternalLinks(externalIds, mediaType, title, sourceUrl = "", externalId = "", source = "") {
+    const ext = externalIds && typeof externalIds === "object" ? externalIds : {};
+    const mt = String(mediaType || "").toLowerCase();
+    const links = [];
+
+    const imdbId = ext.imdb ? String(ext.imdb).trim() : "";
+    if (imdbId) {
+      links.push({ key: "imdb", label: "IMDb", url: `https://www.imdb.com/title/${encodeURIComponent(imdbId)}/` });
+    }
+
+    const tmdbId = ext.tmdb ? String(ext.tmdb).trim() : (source === "tmdb" && externalId ? String(externalId).trim() : "");
+    if (tmdbId) {
+      const kind = mt === "movie" || mt === "documentary" ? "movie" : "tv";
+      links.push({ key: "tmdb", label: "TMDB", url: `https://www.themoviedb.org/${kind}/${encodeURIComponent(tmdbId)}` });
+    }
+
+    const tvdbId = ext.tvdb ? String(ext.tvdb).trim() : "";
+    if (tvdbId) {
+      const kind = mt === "movie" || mt === "documentary" ? "movie" : "series";
+      links.push({ key: "tvdb", label: "TVDB", url: `https://thetvdb.com/dereferrer/${kind}/${encodeURIComponent(tvdbId)}` });
+    }
+
+    const simklId = ext.simkl ? String(ext.simkl).trim() : (source === "simkl" && externalId ? String(externalId).trim() : "");
+    if (simklId) {
+      const kind = mt === "movie" || mt === "documentary" ? "movies" : mt === "anime" ? "anime" : "tv";
+      links.push({ key: "simkl", label: "Simkl", url: `https://simkl.com/${kind}/${encodeURIComponent(simklId)}` });
+    }
+
+    const malId = ext.mal ? String(ext.mal).trim() : "";
+    if (malId) {
+      const kind = mt === "manga" || mt === "comic" ? "manga" : "anime";
+      links.push({ key: "mal", label: "MAL", url: `https://myanimelist.net/${kind}/${encodeURIComponent(malId)}` });
+    }
+
+    const anilistId = ext.anilist ? String(ext.anilist).trim() : (source === "anilist" && externalId ? String(externalId).trim() : "");
+    if (anilistId) {
+      const kind = mt === "manga" || mt === "comic" ? "manga" : "anime";
+      links.push({ key: "anilist", label: "AniList", url: `https://anilist.co/${kind}/${encodeURIComponent(anilistId)}` });
+    }
+
+    const ytId = extractYouTubeId(ext.youtube || (source === "youtube" ? externalId : "") || sourceUrl);
+    if (ytId) {
+      links.push({ key: "youtube", label: "YouTube", url: `https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}` });
+    }
+
+    const isbnId = ext.isbn ? String(ext.isbn).trim() : "";
+    if (isbnId) {
+      links.push({ key: "isbn", label: "Open Library", url: `https://openlibrary.org/isbn/${encodeURIComponent(isbnId)}` });
+    }
+
+    const igdbVal = ext.igdb ? String(ext.igdb).trim() : "";
+    if (igdbVal || (mt === "game" && title)) {
+      const igdbUrl = /^https?:\/\//i.test(igdbVal)
+        ? igdbVal
+        : `https://www.igdb.com/search?type=1&q=${encodeURIComponent(title || igdbVal)}`;
+      links.push({ key: "igdb", label: "IGDB", url: igdbUrl });
+    }
+
+    return links;
+  }
+
+  function externalLinkIconSVG() {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg>`;
+  }
+
+  function pencilIconSVG() {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M16.5 3.5l4 4L7 21H3v-4L16.5 3.5z"/><path d="M13.5 6.5l4 4"/></svg>`;
+  }
+
+  function edgeEditTabHTML() {
+    return `<button type="button" class="edge-edit-tab js-open-edit" aria-label="Edit item" title="Edit">${pencilIconSVG()}</button>`;
+  }
+
+  function editButtonHTML() {
+    return edgeEditTabHTML();
+  }
+
+  function wireEditButton(itemData, categorySlug) {
+    document.querySelectorAll(".js-open-edit").forEach((btn) => {
+      if (btn.dataset.editWired === "1") return;
+      btn.dataset.editWired = "1";
+      btn.addEventListener("click", () => openEditSheet(itemData, categorySlug));
+    });
+  }
+
+  // ---------------- shared add modal + bottom-anchored edit & thought sheets ----------------
   let state = {};
+  let editState = {};
   let cachedLists = [];
+  let cachedEditLists = [];
+  let activeThoughtHandlers = null;
 
   function modalShellHTML() {
     return `
@@ -210,7 +322,48 @@ window.ArchiveUI = (function () {
         </div>
         <p id="add-status-msg" class="font-meta-mono text-[10px] text-brut-cyan mt-2 hidden"></p>
       </div>
-    </div>`;
+    </div>
+
+    <div id="edit-sheet-backdrop" class="bottom-sheet-backdrop" aria-hidden="true"></div>
+    <aside id="edit-sheet" class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Edit item" aria-hidden="true">
+      <div class="bottom-sheet-head">
+        <div id="edit-sheet-title" class="bottom-sheet-title">Edit Item</div>
+        <button id="edit-sheet-close" type="button" class="icon-btn" aria-label="Close"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <div id="edit-sheet-body" class="bottom-sheet-body"></div>
+      <div class="bottom-sheet-foot">
+        <div class="flex items-center gap-2">
+          <button id="edit-sheet-delete" type="button" class="brut-btn-sm danger">Delete</button>
+          <button id="edit-sheet-cancel" type="button" class="edit-cancel-btn">Cancel</button>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="edit-sheet-msg" class="font-meta-mono text-[10px] text-brut-cyan hidden"></span>
+          <button id="edit-sheet-save" type="button" class="edit-save-btn">Save</button>
+        </div>
+      </div>
+    </aside>
+
+    <div id="thought-sheet-backdrop" class="bottom-sheet-backdrop" aria-hidden="true"></div>
+    <aside id="thought-sheet" class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Thoughtbox" aria-hidden="true">
+      <div class="bottom-sheet-head">
+        <div class="min-w-0">
+          <div id="thought-sheet-title" class="bottom-sheet-title">Thought</div>
+          <div id="thought-sheet-subtitle" class="font-body-md text-xs text-surface-variant truncate"></div>
+        </div>
+        <button id="thought-sheet-close" type="button" class="icon-btn" aria-label="Close"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <div class="bottom-sheet-body">
+        <div id="thought-sheet-extra" class="mb-2.5 hidden"></div>
+        <textarea id="thought-sheet-input" rows="3" class="edit-field-input" placeholder="Write your thoughts..."></textarea>
+      </div>
+      <div class="bottom-sheet-foot">
+        <button id="thought-sheet-clear" type="button" class="edit-cancel-btn">Clear</button>
+        <div class="flex items-center gap-2">
+          <button id="thought-sheet-cancel" type="button" class="edit-cancel-btn">Close</button>
+          <button id="thought-sheet-save" type="button" class="edit-save-btn">Save</button>
+        </div>
+      </div>
+    </aside>`;
   }
 
   function listCheckboxesHTML() {
@@ -728,31 +881,319 @@ window.ArchiveUI = (function () {
     modal.classList.remove("hidden"); modal.classList.add("flex");
   }
 
-  async function openEditModal(itemData, categorySlug) {
-    cachedLists = await window.ArchiveAPI.fetchLists();
-    const modal = document.getElementById("add-modal");
-    const cat = categoryFor(categorySlug || itemData.category) || window.ARCHIVE_CATEGORIES[0];
-    document.getElementById("add-modal-title").textContent = cat.slug === "movies" ? "Edit Movie" : "Edit";
-    document.getElementById("add-submit").textContent = "Save";
-    const delBtn = document.getElementById("add-delete-btn");
-    delBtn.classList.remove("hidden");
-    delBtn.dataset.armed = "";
-    delBtn.textContent = "Delete";
-    document.getElementById("add-category-badge").innerHTML = categoryBadgeHTML(cat);
+  // ---------------- non-floating bottom-anchored Edit Sheet ----------------
+  function mediaNumericLabel(mediaKey) {
+    const key = String(mediaKey || "").toLowerCase();
+    if (key === "movie" || key === "movies" || key === "documentary") return "Runtime (min)";
+    if (key === "book" || key === "books" || key === "manga" || key === "comics" || key === "comic") return "Pages";
+    if (key === "game" || key === "games" || key === "boardgame" || key === "boardgames") return "Playtime (hrs)";
+    if (key === "tv" || key === "tv-shows" || key === "anime") return "Total Episodes";
+    return "Total Units";
+  }
 
-    state = {
+  function mediaCreatorLabel(mediaKey) {
+    const key = String(mediaKey || "").toLowerCase();
+    if (key === "movie" || key === "movies" || key === "documentary") return "Director";
+    if (key === "book" || key === "books" || key === "manga" || key === "comics" || key === "comic" || key === "articles" || key === "article") return "Author";
+    if (key === "anime") return "Studio";
+    if (key === "game" || key === "games" || key === "boardgame" || key === "boardgames") return "Developer";
+    if (key === "youtube" || key === "video" || key === "youtube_short") return "Channel";
+    if (key === "music" || key === "album") return "Artist";
+    if (key === "podcast" || key === "podcasts") return "Host";
+    return "Creator";
+  }
+
+  function editSheetListChipsHTML() {
+    if (!cachedEditLists.length) return "";
+    const selected = new Set(editState.list_ids || []);
+    return `
+      <div class="mb-2.5">
+        <label class="edit-field-label">Lists</label>
+        <div class="flex flex-wrap gap-1.5">
+          ${cachedEditLists.map((l) => `
+            <button type="button" class="list-chip js-edit-list-toggle ${selected.has(l.id) ? "active" : ""}" data-list-id="${esc(l.id)}">${esc(l.name)}</button>
+          `).join("")}
+        </div>
+      </div>`;
+  }
+
+  function externalLinksSectionHTML() {
+    const ext = editState.external_ids || {};
+    const links = buildExternalLinks(
+      ext,
+      editState.media_type,
+      editState.title,
+      editState.source_url,
+      editState.external_id,
+      editState.source
+    );
+    const pillsHTML = links.length
+      ? `<div class="ext-links-row" id="edit-ext-links-row">${links.map((lk) => `
+          <a href="${esc(lk.url)}" target="_blank" rel="noopener noreferrer" class="ext-link-pill">
+            <span>${esc(lk.label)}</span>
+            ${externalLinkIconSVG()}
+          </a>`).join("")}</div>`
+      : `<div class="ext-links-row" id="edit-ext-links-row"><span class="font-meta-mono text-[10px] text-surface-variant">NO EXTERNAL IDS YET</span></div>`;
+
+    return `
+      <div class="mb-2.5 pt-2" style="border-top:1px solid var(--border-color);">
+        <label class="edit-field-label">External Links &amp; IDs</label>
+        ${pillsHTML}
+        <details class="edit-details-toggle mb-0">
+          <summary>Edit IDs</summary>
+          <div class="edit-details-inner">
+            <div class="grid grid-cols-3 gap-2 mb-2">
+              <div>
+                <label class="edit-field-label" for="sheet-ext-imdb">IMDb</label>
+                <input id="sheet-ext-imdb" class="edit-field-input text-xs" placeholder="tt..." value="${esc(ext.imdb || "")}"/>
+              </div>
+              <div>
+                <label class="edit-field-label" for="sheet-ext-tmdb">TMDB</label>
+                <input id="sheet-ext-tmdb" class="edit-field-input text-xs" placeholder="ID" value="${esc(ext.tmdb || "")}"/>
+              </div>
+              <div>
+                <label class="edit-field-label" for="sheet-ext-tvdb">TVDB</label>
+                <input id="sheet-ext-tvdb" class="edit-field-input text-xs" placeholder="ID" value="${esc(ext.tvdb || "")}"/>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2 mb-2">
+              <div>
+                <label class="edit-field-label" for="sheet-ext-simkl">Simkl</label>
+                <input id="sheet-ext-simkl" class="edit-field-input text-xs" placeholder="ID" value="${esc(ext.simkl || "")}"/>
+              </div>
+              <div>
+                <label class="edit-field-label" for="sheet-ext-mal">MAL</label>
+                <input id="sheet-ext-mal" class="edit-field-input text-xs" placeholder="ID" value="${esc(ext.mal || "")}"/>
+              </div>
+              <div>
+                <label class="edit-field-label" for="sheet-ext-anilist">AniList</label>
+                <input id="sheet-ext-anilist" class="edit-field-input text-xs" placeholder="ID" value="${esc(ext.anilist || "")}"/>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="edit-field-label" for="sheet-ext-youtube">YouTube</label>
+                <input id="sheet-ext-youtube" class="edit-field-input text-xs" placeholder="ID or URL" value="${esc(ext.youtube || "")}"/>
+              </div>
+              <div>
+                <label class="edit-field-label" for="sheet-ext-isbn">ISBN</label>
+                <input id="sheet-ext-isbn" class="edit-field-input text-xs" placeholder="ISBN" value="${esc(ext.isbn || "")}"/>
+              </div>
+              <div>
+                <label class="edit-field-label" for="sheet-ext-igdb">IGDB</label>
+                <input id="sheet-ext-igdb" class="edit-field-input text-xs" placeholder="Slug/ID" value="${esc(ext.igdb || "")}"/>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>`;
+  }
+
+  function refreshEditExtLinksPreview() {
+    const row = document.getElementById("edit-ext-links-row");
+    if (!row) return;
+    const links = buildExternalLinks(
+      editState.external_ids || {},
+      editState.media_type,
+      editState.title,
+      editState.source_url,
+      editState.external_id,
+      editState.source
+    );
+    row.innerHTML = links.length
+      ? links.map((lk) => `
+          <a href="${esc(lk.url)}" target="_blank" rel="noopener noreferrer" class="ext-link-pill">
+            <span>${esc(lk.label)}</span>
+            ${externalLinkIconSVG()}
+          </a>`).join("")
+      : `<span class="font-meta-mono text-[10px] text-surface-variant">NO EXTERNAL IDS YET</span>`;
+  }
+
+  function renderEditSheetBody() {
+    const body = document.getElementById("edit-sheet-body");
+    if (!body) return;
+    const mediaKey = editState.media_type || editState.category;
+    const mCfg = mediaStatusConfig(mediaKey);
+    const statuses = window.getAllowedStatuses(mediaKey);
+    const currentNorm = normalizeStatus(editState.status);
+    const hasLegacyStatus = currentNorm && !statuses.some((s) => s.value === currentNorm);
+    const isSingleWatch = ["movie", "movies", "documentary", "youtube", "video", "youtube_short"].includes(String(mediaKey).toLowerCase());
+    const unitLbl = mediaNumericLabel(mediaKey);
+    const creatorLbl = mediaCreatorLabel(mediaKey);
+
+    body.innerHTML = `
+      <div class="grid grid-cols-[1fr_92px] gap-2.5 mb-2.5">
+        <div>
+          <label class="edit-field-label" for="sheet-title">Title</label>
+          <input id="sheet-title" class="edit-field-input" placeholder="Title" value="${esc(editState.title || "")}"/>
+        </div>
+        <div>
+          <label class="edit-field-label" for="sheet-year">Year</label>
+          <input id="sheet-year" class="edit-field-input" placeholder="2026" value="${esc(editState.year || "")}"/>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+        <div>
+          <label class="edit-field-label" for="sheet-status">Status</label>
+          <select id="sheet-status" class="edit-field-input">
+            ${statuses.map((s) => `<option value="${s.value}" ${currentNorm === s.value ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
+            ${hasLegacyStatus ? `<option value="${currentNorm}" selected>${esc(window.getStatusLabel(mediaKey, currentNorm))}</option>` : ""}
+          </select>
+        </div>
+        <div>
+          <label class="edit-field-label" for="sheet-completed-at">${esc(mCfg.completedLabel || "Watched")} Date</label>
+          <input id="sheet-completed-at" type="date" class="edit-field-input" value="${esc(editState.completed_at || "")}"/>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+        <div>
+          <label class="edit-field-label" for="sheet-score">Rating (0-10)</label>
+          <input id="sheet-score" type="number" min="0" max="10" step="0.5" class="edit-field-input" placeholder="-" value="${editState.score ?? ""}"/>
+        </div>
+        <div>
+          <label class="edit-field-label" for="sheet-repeats">Repeats</label>
+          <input id="sheet-repeats" type="number" min="0" class="edit-field-input" value="${editState.repeats ?? 0}"/>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+        <div>
+          <label class="edit-field-label" for="sheet-total-units">${esc(unitLbl)}</label>
+          <input id="sheet-total-units" type="number" min="0" class="edit-field-input" placeholder="-" value="${editState.total_units ?? ""}"/>
+        </div>
+        ${!isSingleWatch ? `
+        <div>
+          <label class="edit-field-label" for="sheet-progress">Progress</label>
+          <input id="sheet-progress" type="number" min="0" class="edit-field-input" value="${editState.progress ?? 0}"/>
+        </div>` : `
+        <div>
+          <label class="edit-field-label" for="sheet-creators">${esc(creatorLbl)}</label>
+          <input id="sheet-creators" class="edit-field-input" placeholder="Comma separated" value="${esc((editState.creators || []).join(", "))}"/>
+        </div>`}
+      </div>
+
+      ${!isSingleWatch ? `
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+        <div>
+          <label class="edit-field-label" for="sheet-creators">${esc(creatorLbl)}</label>
+          <input id="sheet-creators" class="edit-field-input" placeholder="Comma separated" value="${esc((editState.creators || []).join(", "))}"/>
+        </div>
+        <div>
+          <label class="edit-field-label" for="sheet-genres">Genres</label>
+          <input id="sheet-genres" class="edit-field-input" placeholder="Drama, Sci-Fi" value="${esc((editState.genres || []).join(", "))}"/>
+        </div>
+      </div>` : `
+      <div class="mb-2.5">
+        <label class="edit-field-label" for="sheet-genres">Genres</label>
+        <input id="sheet-genres" class="edit-field-input" placeholder="Drama, Sci-Fi" value="${esc((editState.genres || []).join(", "))}"/>
+      </div>`}
+
+      <div class="grid grid-cols-[1fr_auto] gap-2 items-end mb-2.5">
+        <div>
+          <label class="edit-field-label" for="sheet-poster-url">Custom Poster URL</label>
+          <input id="sheet-poster-url" class="edit-field-input text-xs" placeholder="https://..." value="${esc(editState.poster_url || "")}"/>
+        </div>
+        <label for="sheet-poster-file" class="upload-btn py-2 px-3 text-[10px] whitespace-nowrap">
+          <span class="material-symbols-outlined text-sm">upload</span>
+          <span id="sheet-poster-label">${editState.pendingPosterFile ? "Ready" : "Upload"}</span>
+        </label>
+        <input id="sheet-poster-file" type="file" accept="image/jpeg,image/png,image/webp" class="hidden"/>
+      </div>
+
+      <div class="mb-2.5">
+        <label class="edit-field-label" for="sheet-overview">Synopsis</label>
+        <textarea id="sheet-overview" rows="2" class="edit-field-input" placeholder="Short summary">${esc(editState.overview || "")}</textarea>
+      </div>
+
+      <div class="mb-2.5">
+        <label class="edit-field-label" for="sheet-notes">Notes</label>
+        <textarea id="sheet-notes" rows="2" class="edit-field-input" placeholder="Personal notes">${esc(editState.notes || "")}</textarea>
+      </div>
+
+      ${editSheetListChipsHTML()}
+      ${externalLinksSectionHTML()}
+    `;
+
+    const bindInput = (id, fn) => document.getElementById(id)?.addEventListener("input", fn);
+    bindInput("sheet-title", (e) => { editState.title = e.target.value; refreshEditExtLinksPreview(); });
+    bindInput("sheet-year", (e) => { editState.year = e.target.value; });
+    document.getElementById("sheet-status")?.addEventListener("change", (e) => { editState.status = e.target.value; });
+    document.getElementById("sheet-completed-at")?.addEventListener("change", (e) => { editState.completed_at = e.target.value; });
+    bindInput("sheet-score", (e) => { editState.score = e.target.value; });
+    bindInput("sheet-repeats", (e) => { editState.repeats = e.target.value; });
+    bindInput("sheet-total-units", (e) => { editState.total_units = e.target.value; });
+    bindInput("sheet-progress", (e) => { editState.progress = e.target.value; });
+    bindInput("sheet-creators", (e) => { editState.creators = e.target.value.split(",").map((s) => s.trim()).filter(Boolean); });
+    bindInput("sheet-genres", (e) => { editState.genres = e.target.value.split(",").map((s) => s.trim()).filter(Boolean); });
+    bindInput("sheet-poster-url", (e) => { editState.poster_url = e.target.value.trim(); });
+    bindInput("sheet-overview", (e) => { editState.overview = e.target.value; });
+    bindInput("sheet-notes", (e) => { editState.notes = e.target.value; });
+
+    document.getElementById("sheet-poster-file")?.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      editState.pendingPosterFile = file;
+      const lbl = document.getElementById("sheet-poster-label");
+      if (lbl) lbl.textContent = "Ready";
+    });
+
+    body.querySelectorAll(".js-edit-list-toggle").forEach((btn) => btn.addEventListener("click", () => {
+      const lid = btn.dataset.listId;
+      const set = new Set(editState.list_ids || []);
+      if (set.has(lid)) set.delete(lid); else set.add(lid);
+      editState.list_ids = [...set];
+      btn.classList.toggle("active");
+    }));
+
+    const extKeys = ["imdb", "tmdb", "tvdb", "simkl", "mal", "anilist", "youtube", "isbn", "igdb"];
+    for (const k of extKeys) {
+      bindInput(`sheet-ext-${k}`, (e) => {
+        editState.external_ids = { ...(editState.external_ids || {}) };
+        const v = e.target.value.trim();
+        if (v) editState.external_ids[k] = v;
+        else delete editState.external_ids[k];
+        refreshEditExtLinksPreview();
+      });
+    }
+
+    autoResizeTextareas(body);
+  }
+
+  async function openEditSheet(itemData, categorySlug) {
+    closeThoughtSheet();
+    cachedEditLists = await window.ArchiveAPI.fetchLists();
+    const cat = categoryFor(categorySlug || itemData.category) || window.ARCHIVE_CATEGORIES[0];
+    const sheet = document.getElementById("edit-sheet");
+    const backdrop = document.getElementById("edit-sheet-backdrop");
+    if (!sheet || !backdrop) return;
+
+    const delBtn = document.getElementById("edit-sheet-delete");
+    if (delBtn) {
+      delBtn.dataset.armed = "";
+      delBtn.textContent = "Delete";
+    }
+    const msg = document.getElementById("edit-sheet-msg");
+    if (msg) msg.classList.add("hidden");
+
+    const titleEl = document.getElementById("edit-sheet-title");
+    if (titleEl) titleEl.textContent = `Edit ${cat.label.replace(/s$/, "")}`;
+
+    editState = {
+      id: itemData.id,
       category: cat.slug,
-      archetypeKey: cat.archetype,
       media_type: itemData.media_type || cat.mediaType || cat.slug,
       aspect_hint: itemData.aspect_hint || "",
       source_url: itemData.source_url || "",
+      source: itemData.source || "manual",
+      external_id: itemData.external_id || "",
+      is_manual: Boolean(itemData.is_manual),
       status: normalizeStatus(itemData.status),
       title: itemData.title || "",
       original_title: itemData.original_title || null,
-      source: itemData.source || "manual",
-      external_id: itemData.external_id || "",
       year: itemData.year || "",
-      release_date: itemData.release_date || "",
+      release_date: itemData.release_date || null,
       overview: itemData.overview ?? itemData.metadata?.description ?? "",
       genres: [...(itemData.genres || [])],
       creators: [...(itemData.creators || [])],
@@ -770,11 +1211,184 @@ window.ArchiveUI = (function () {
       external_ids: { ...(itemData.external_ids || {}) },
       list_ids: [...(itemData.list_ids || [])],
       pendingPosterFile: null,
-      editingId: itemData.id,
-      isCustomMode: false,
     };
-    dynamicFieldsHTML();
-    modal.classList.remove("hidden"); modal.classList.add("flex");
+
+    renderEditSheetBody();
+    backdrop.classList.add("open");
+    backdrop.setAttribute("aria-hidden", "false");
+    sheet.classList.add("open");
+    sheet.setAttribute("aria-hidden", "false");
+    requestAnimationFrame(() => autoResizeTextareas(sheet));
+  }
+
+  function closeEditSheet() {
+    const sheet = document.getElementById("edit-sheet");
+    const backdrop = document.getElementById("edit-sheet-backdrop");
+    if (sheet) {
+      sheet.classList.remove("open");
+      sheet.setAttribute("aria-hidden", "true");
+    }
+    if (backdrop) {
+      backdrop.classList.remove("open");
+      backdrop.setAttribute("aria-hidden", "true");
+    }
+  }
+
+  async function openEditModal(itemData, categorySlug) {
+    return openEditSheet(itemData, categorySlug);
+  }
+
+  function wireEditSheet() {
+    document.getElementById("edit-sheet-backdrop")?.addEventListener("click", closeEditSheet);
+    document.getElementById("edit-sheet-close")?.addEventListener("click", closeEditSheet);
+    document.getElementById("edit-sheet-cancel")?.addEventListener("click", closeEditSheet);
+
+    document.getElementById("edit-sheet-delete")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      if (!editState.id) return;
+      if (!btn.dataset.armed) {
+        btn.dataset.armed = "1";
+        btn.textContent = "Confirm?";
+        return;
+      }
+      await window.ArchiveAPI.deleteItem(editState.id);
+      closeEditSheet();
+      if (window.location.pathname.startsWith("/library/")) {
+        window.location.href = `/library/${editState.category}`;
+      } else if (window.onArchiveItemAdded) {
+        window.onArchiveItemAdded();
+      }
+    });
+
+    document.getElementById("edit-sheet-save")?.addEventListener("click", async () => {
+      if (!editState.id || !editState.title || !editState.title.trim()) return;
+      const msg = document.getElementById("edit-sheet-msg");
+      if (msg) {
+        msg.classList.remove("hidden");
+        msg.textContent = "SAVING...";
+      }
+
+      const patch = {
+        category: editState.category,
+        media_type: editState.media_type,
+        aspect_hint: editState.aspect_hint || undefined,
+        source_url: editState.source_url || "",
+        source: editState.source || "manual",
+        external_id: editState.external_id || "",
+        is_manual: Boolean(editState.is_manual),
+        title: editState.title.trim(),
+        original_title: editState.original_title || null,
+        status: normalizeStatus(editState.status),
+        year: editState.year || "",
+        release_date: editState.release_date || null,
+        overview: editState.overview || "",
+        genres: editState.genres || [],
+        creators: editState.creators || [],
+        poster_url: editState.poster_url || "",
+        score: editState.score === "" || editState.score === undefined ? null : Number(editState.score),
+        progress: editState.progress === "" || editState.progress === undefined ? 0 : Number(editState.progress),
+        total_units: editState.total_units === "" || editState.total_units === undefined ? null : Number(editState.total_units),
+        unit_label: editState.unit_label || null,
+        repeats: editState.repeats === "" || editState.repeats === undefined ? 0 : Number(editState.repeats),
+        started_at: editState.started_at || null,
+        completed_at: editState.completed_at || null,
+        notes: editState.notes || "",
+        list_ids: editState.list_ids || [],
+        external_ids: editState.external_ids || {},
+      };
+
+      const result = await window.ArchiveAPI.updateItem(editState.id, patch);
+      if (result.ok && editState.pendingPosterFile) {
+        if (msg) msg.textContent = "UPLOADING POSTER...";
+        await window.ArchiveAPI.uploadCustomPoster(editState.id, editState.pendingPosterFile);
+      }
+
+      if (result.ok) {
+        if (msg) msg.textContent = "SAVED";
+        setTimeout(() => {
+          closeEditSheet();
+          if (msg) msg.classList.add("hidden");
+          if (window.onArchiveItemAdded) window.onArchiveItemAdded();
+        }, 180);
+      } else if (msg) {
+        msg.textContent = "ERROR";
+      }
+    });
+  }
+
+  // ---------------- reusable bottom hide-up Thoughtbox popup ----------------
+  function openThoughtSheet({ title = "Thought", subtitle = "", value = "", placeholder = "Write your thoughts...", extraHTML = "", showClear = true, onSave, onClear } = {}) {
+    closeEditSheet();
+    const sheet = document.getElementById("thought-sheet");
+    const backdrop = document.getElementById("thought-sheet-backdrop");
+    if (!sheet || !backdrop) return;
+
+    document.getElementById("thought-sheet-title").textContent = title;
+    const subEl = document.getElementById("thought-sheet-subtitle");
+    if (subEl) {
+      subEl.textContent = subtitle || "";
+      subEl.classList.toggle("hidden", !subtitle);
+    }
+    const extraEl = document.getElementById("thought-sheet-extra");
+    if (extraEl) {
+      if (extraHTML) {
+        extraEl.innerHTML = extraHTML;
+        extraEl.classList.remove("hidden");
+      } else {
+        extraEl.innerHTML = "";
+        extraEl.classList.add("hidden");
+      }
+    }
+    const clearBtn = document.getElementById("thought-sheet-clear");
+    if (clearBtn) clearBtn.classList.toggle("hidden", !showClear);
+
+    const input = document.getElementById("thought-sheet-input");
+    input.value = value || "";
+    input.placeholder = placeholder || "Write your thoughts...";
+    activeThoughtHandlers = { onSave, onClear };
+
+    backdrop.classList.add("open");
+    backdrop.setAttribute("aria-hidden", "false");
+    sheet.classList.add("open");
+    sheet.setAttribute("aria-hidden", "false");
+    requestAnimationFrame(() => {
+      autoResizeTextarea(input);
+      input.focus();
+    });
+  }
+
+  function closeThoughtSheet() {
+    const sheet = document.getElementById("thought-sheet");
+    const backdrop = document.getElementById("thought-sheet-backdrop");
+    if (sheet) {
+      sheet.classList.remove("open");
+      sheet.setAttribute("aria-hidden", "true");
+    }
+    if (backdrop) {
+      backdrop.classList.remove("open");
+      backdrop.setAttribute("aria-hidden", "true");
+    }
+    activeThoughtHandlers = null;
+  }
+
+  function wireThoughtSheet() {
+    document.getElementById("thought-sheet-backdrop")?.addEventListener("click", closeThoughtSheet);
+    document.getElementById("thought-sheet-close")?.addEventListener("click", closeThoughtSheet);
+    document.getElementById("thought-sheet-cancel")?.addEventListener("click", closeThoughtSheet);
+
+    document.getElementById("thought-sheet-clear")?.addEventListener("click", async () => {
+      const handler = activeThoughtHandlers?.onClear;
+      if (handler) await handler();
+      closeThoughtSheet();
+    });
+
+    document.getElementById("thought-sheet-save")?.addEventListener("click", async () => {
+      const input = document.getElementById("thought-sheet-input");
+      const val = input ? input.value.trim() : "";
+      const handler = activeThoughtHandlers?.onSave;
+      if (handler) await handler(val);
+      closeThoughtSheet();
+    });
   }
 
   function closeAddModal() {
@@ -906,36 +1520,33 @@ window.ArchiveUI = (function () {
     });
   }
 
-  // ---------------- inline log-add (item detail pages) ----------------
+  // ---------------- Thoughts + LOG (bottom hide-up popup) ----------------
   function addLogButtonHTML() {
-    return `<button id="js-open-log" class="brut-btn-sm primary inline-flex items-center gap-1" aria-label="Add log entry"><span class="material-symbols-outlined text-base">add</span> LOG</button>`;
+    return `<button id="js-open-log" type="button" class="brut-btn-sm primary inline-flex items-center gap-1" aria-label="Add thought"><span class="material-symbols-outlined text-base">add</span> LOG</button>`;
   }
   function wireAddLogButton(itemId, logConfig) {
     const btn = document.getElementById("js-open-log");
     if (!btn || !logConfig) return;
     btn.addEventListener("click", () => {
-      const list = document.getElementById("log-list");
-      const formId = "inline-log-form";
-      if (document.getElementById(formId)) return;
-      const extra = logConfig.perEpisode
-        ? `<input id="log-episode" type="number" min="1" class="field-input mb-2" placeholder="Episode #"/>`
+      const extraHTML = logConfig.perEpisode
+        ? `<input id="thought-log-episode" type="number" min="1" class="edit-field-input" placeholder="Episode # (optional)"/>`
         : logConfig.perPage
-        ? `<input id="log-page" type="number" min="1" class="field-input mb-2" placeholder="Page #"/>`
+        ? `<input id="thought-log-page" type="number" min="1" class="edit-field-input" placeholder="Page # (optional)"/>`
         : "";
-      list.insertAdjacentHTML("beforebegin", `
-        <div id="${formId}" class="curved-card p-4 mb-4">
-          ${extra}
-          <textarea id="log-note" rows="3" class="field-input mb-2" placeholder="Write it down..."></textarea>
-          <button id="log-submit" class="brut-btn-sm primary">Save</button>
-        </div>`);
-      document.getElementById("log-submit").addEventListener("click", async () => {
-        const note = document.getElementById("log-note").value.trim();
-        if (!note) return;
-        const episode_no = document.getElementById("log-episode")?.value || null;
-        const page_no = document.getElementById("log-page")?.value || null;
-        await window.ArchiveAPI.addLog(itemId, note, { episode_no, page_no });
-        document.getElementById(formId).remove();
-        if (window.onArchiveLogAdded) window.onArchiveLogAdded();
+      openThoughtSheet({
+        title: "Log Thought",
+        subtitle: "",
+        value: "",
+        placeholder: "Write it down...",
+        extraHTML,
+        showClear: false,
+        onSave: async (note) => {
+          if (!note) return;
+          const episode_no = document.getElementById("thought-log-episode")?.value || null;
+          const page_no = document.getElementById("thought-log-page")?.value || null;
+          await window.ArchiveAPI.addLog(itemId, note, { episode_no, page_no });
+          if (window.onArchiveLogAdded) window.onArchiveLogAdded();
+        },
       });
     });
   }
@@ -949,8 +1560,11 @@ window.ArchiveUI = (function () {
     };
     document.getElementById("archive-header").innerHTML = headerHTML(page, headerCtx);
     document.getElementById("archive-modal-root").innerHTML = modalShellHTML() + searchOverlayHTML();
+    ensureTextareaAutoResizeWired();
     wireSearchOverlay();
     wireModal();
+    wireEditSheet();
+    wireThoughtSheet();
     wireAddButtons();
     wireFilterButton();
 
@@ -958,6 +1572,16 @@ window.ArchiveUI = (function () {
       document.documentElement.dataset.archiveEscWired = "1";
       document.addEventListener("keydown", (e) => {
         if (e.key !== "Escape") return;
+        const thoughtSheet = document.getElementById("thought-sheet");
+        if (thoughtSheet && thoughtSheet.classList.contains("open")) {
+          closeThoughtSheet();
+          return;
+        }
+        const editSheet = document.getElementById("edit-sheet");
+        if (editSheet && editSheet.classList.contains("open")) {
+          closeEditSheet();
+          return;
+        }
         const modal = document.getElementById("add-modal");
         if (modal && !modal.classList.contains("hidden")) {
           closeAddModal();
@@ -987,7 +1611,10 @@ window.ArchiveUI = (function () {
   return {
     mount, setHeaderContext, setFilterButtonState, setFilterToggleHandler,
     addButtonHTML, wireAddButtons, openAddModal,
-    editButtonHTML, wireEditButton, openEditModal,
+    editButtonHTML, edgeEditTabHTML, wireEditButton, openEditModal, openEditSheet, closeEditSheet,
+    openThoughtSheet, closeThoughtSheet,
+    buildExternalLinks,
+    autoResizeTextarea, autoResizeTextareas,
     posterEditButtonHTML, wirePosterEdit,
     addLogButtonHTML, wireAddLogButton,
     showToast,

@@ -131,6 +131,13 @@ window.ArchiveImporter = (function () {
           poster_custom: existing.poster_custom,
           external_ids: mergedIds,
           seasons: nextSeasons,
+          progress_map: {
+            ...(existing.progress_map || {}),
+            episode_notes: {
+              ...(incoming.progress_map?.episode_notes || {}),
+              ...(existing.progress_map?.episode_notes || {}),
+            },
+          },
         },
       };
     }
@@ -152,6 +159,20 @@ window.ArchiveImporter = (function () {
     if (seasonsChanged) {
       next.seasons = seasonsMerged;
       changed = true;
+    }
+
+    if (existing.progress_map?.episode_notes || incoming.progress_map?.episode_notes) {
+      const mergedNotes = {
+        ...(incoming.progress_map?.episode_notes || {}),
+        ...(existing.progress_map?.episode_notes || {}),
+      };
+      next.progress_map = {
+        ...(existing.progress_map || {}),
+        episode_notes: mergedNotes,
+      };
+      if (JSON.stringify(mergedNotes) !== JSON.stringify(existing.progress_map?.episode_notes || {})) {
+        changed = true;
+      }
     }
 
     const epTotal = (next.seasons || []).reduce((sum, s) => sum + (s.watched_episodes?.length || 0), 0);
