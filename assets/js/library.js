@@ -1097,8 +1097,15 @@ function sanitizeRealYtDescription(raw) {
   return trimmed;
 }
 
-function ytExtArrowSVG() {
-  return `<svg class="yt-ext-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg>`;
+function formatYtDuration(totalMins) {
+  const mins = Number(totalMins);
+  if (!Number.isFinite(mins) || mins <= 0) return "";
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+  }
+  return `${mins} min`;
 }
 
 function ytThumbImgHTML(data, videoId, cat) {
@@ -1108,7 +1115,7 @@ function ytThumbImgHTML(data, videoId, cat) {
     ? normPoster(data.poster_url || "")
     : (directYt || normPoster(data.poster_url || ""));
   if (customSrc || data.poster_drive_id || fallback) {
-    return `<img src="${ArchiveUI.esc(customSrc || fallback)}" data-poster-drive-id="${ArchiveUI.esc(data.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(fallback)}" data-poster-title="${ArchiveUI.esc(data.title || "")}" referrerpolicy="no-referrer" loading="lazy" decoding="async" alt=""/>`;
+    return `<img src="${ArchiveUI.esc(customSrc || fallback)}" data-poster-drive-id="${ArchiveUI.esc(data.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(fallback)}" data-poster-title="${ArchiveUI.esc(data.title || "")}" referrerpolicy="no-referrer" fetchpriority="high" decoding="async" alt=""/>`;
   }
   return `<div class="poster-placeholder"><span>${ArchiveUI.esc(data.title || cat?.label || "YOUTUBE")}</span></div>`;
 }
@@ -1199,51 +1206,56 @@ function renderYouTubeDetail(root, data, cat, arch, logs) {
   ).trim();
   const rawChannelUrl = String(data.metadata?.channel_url || "").trim();
   const channelUrl = /^https?:\/\//i.test(rawChannelUrl) ? rawChannelUrl : "";
+  const channelInitial = channelName ? channelName.charAt(0).toUpperCase() : "";
 
-  const durationText = data.total_units ? `${data.total_units}m` : "";
-  const yearText = data.year || (data.release_date ? String(data.release_date).slice(0, 4) : "");
-  const channelParts = [];
-  if (channelName) {
-    channelParts.push(
-      channelUrl
-        ? `<a href="${ArchiveUI.esc(channelUrl)}" target="_blank" rel="noopener noreferrer" class="yt-channel-link">${ArchiveUI.esc(channelName)}</a>`
-        : `<span>${ArchiveUI.esc(channelName)}</span>`
-    );
-  }
-  if (durationText) channelParts.push(`<span>${ArchiveUI.esc(durationText)}</span>`);
-  else if (yearText) channelParts.push(`<span>${ArchiveUI.esc(yearText)}</span>`);
+  const durationText = formatYtDuration(data.total_units);
+  const dateText = formatDetailDate(data.release_date) || (data.year ? String(data.year) : "");
+  const metaLine = [durationText, dateText].filter(Boolean).join(" \u00B7 ");
 
   const realDescription = sanitizeRealYtDescription(
     data.overview || data.description || data.metadata?.description || ""
   );
   const lineCount = realDescription ? realDescription.split("\n").length : 0;
-  const likelyLong = Boolean(realDescription && (realDescription.length > 260 || lineCount > 5));
+  const likelyLong = Boolean(realDescription && (realDescription.length > 180 || lineCount > 4));
 
   root.innerHTML = `
     <div class="yt-detail-shell">
-      <div class="yt-stage">
-        <div class="yt-thumb-frame">
-          ${ytThumbImgHTML(data, videoId, cat)}
-          ${ArchiveUI.posterEditButtonHTML()}
+      <div class="yt-hero-grid">
+        <div class="yt-media-col">
+          <div class="yt-thumb-frame">
+            ${ytThumbImgHTML(data, videoId, cat)}
+            ${ArchiveUI.posterEditButtonHTML()}
+          </div>
         </div>
 
-        <div class="yt-meta-wrap">
+        <div class="yt-meta-col">
           <div class="yt-title-row">
             <h1 class="yt-title">
               ${watchUrl
-                ? `<a href="${ArchiveUI.esc(watchUrl)}" target="_blank" rel="noopener noreferrer" class="yt-title-link">${ArchiveUI.esc(data.title)}${ytExtArrowSVG()}</a>`
+                ? `<a href="${ArchiveUI.esc(watchUrl)}" target="_blank" rel="noopener noreferrer" class="yt-title-link">${ArchiveUI.esc(data.title)}</a>`
                 : ArchiveUI.esc(data.title)}
             </h1>
             ${ArchiveUI.editButtonHTML()}
           </div>
 
-          ${channelParts.length ? `<div class="yt-channel-row">${channelParts.join(`<span class="yt-channel-sep">/</span>`)}</div>` : ""}
+          ${channelName ? `
+          <div class="yt-channel-row">
+            ${channelUrl
+              ? `<a href="${ArchiveUI.esc(channelUrl)}" target="_blank" rel="noopener noreferrer" class="yt-channel-avatar" aria-hidden="true" tabindex="-1">${ArchiveUI.esc(channelInitial)}</a>`
+              : `<span class="yt-channel-avatar" aria-hidden="true">${ArchiveUI.esc(channelInitial)}</span>`}
+            <div class="yt-channel-info">
+              ${channelUrl
+                ? `<a href="${ArchiveUI.esc(channelUrl)}" target="_blank" rel="noopener noreferrer" class="yt-channel-name">${ArchiveUI.esc(channelName)}</a>`
+                : `<span class="yt-channel-name">${ArchiveUI.esc(channelName)}</span>`}
+            </div>
+          </div>` : ""}
 
           ${realDescription ? `
-          <div class="yt-desc-box">
-            <p id="yt-desc-text" class="yt-desc-text ${likelyLong ? "is-collapsed" : ""}">${ArchiveUI.esc(realDescription)}</p>
-            ${likelyLong ? `<button type="button" id="yt-desc-toggle" class="yt-desc-toggle" aria-expanded="false">Show More</button>` : ""}
-          </div>` : ""}
+          <div class="yt-desc-box${likelyLong ? " is-collapsible is-collapsed" : ""}" id="yt-desc-box">
+            ${metaLine ? `<div class="yt-desc-meta">${ArchiveUI.esc(metaLine)}</div>` : ""}
+            <p id="yt-desc-text" class="yt-desc-text${likelyLong ? " is-collapsed" : ""}">${ArchiveUI.esc(realDescription)}</p>
+            ${likelyLong ? `<button type="button" id="yt-desc-toggle" class="yt-desc-toggle" aria-expanded="false">...more</button>` : ""}
+          </div>` : (metaLine ? `<div class="yt-submeta-line">${ArchiveUI.esc(metaLine)}</div>` : "")}
 
           ${data.notes ? `
           <div class="yt-notes-box">
@@ -1253,7 +1265,7 @@ function renderYouTubeDetail(root, data, cat, arch, logs) {
         </div>
       </div>
 
-      <aside class="yt-thoughts-rail">
+      <section class="yt-thoughts-section">
         <div class="yt-thoughts-head">
           <h3 class="font-headline-md text-primary uppercase text-base">Thoughts</h3>
           ${ArchiveUI.addLogButtonHTML()}
@@ -1261,7 +1273,7 @@ function renderYouTubeDetail(root, data, cat, arch, logs) {
         <div class="yt-thoughts-box">
           <div id="log-list">${logs.length ? logs.map(detailThoughtHTML).join("") : `<div class="detail-thoughts-empty">NO THOUGHTS YET</div>`}</div>
         </div>
-      </aside>
+      </section>
     </div>
   `;
 
@@ -1272,20 +1284,44 @@ function renderYouTubeDetail(root, data, cat, arch, logs) {
   ArchiveUI.wireEditButton(data, cat.slug);
   ArchiveUI.wirePosterEdit(data.id, () => renderItem(cat.slug, data.slug));
 
+  const descBox = document.getElementById("yt-desc-box");
   const descEl = document.getElementById("yt-desc-text");
   const toggleBtn = document.getElementById("yt-desc-toggle");
-  if (descEl && toggleBtn) {
-    // Hide toggle if short text happens to fit inside clamped area on desktop
-    if (descEl.scrollHeight > 0 && descEl.clientHeight > 0 && descEl.scrollHeight <= descEl.clientHeight + 2) {
-      descEl.classList.remove("is-collapsed");
-      toggleBtn.remove();
+  if (descBox && descEl && toggleBtn) {
+    const setExpanded = (expanded) => {
+      descEl.classList.toggle("is-collapsed", !expanded);
+      descBox.classList.toggle("is-collapsed", !expanded);
+      toggleBtn.textContent = expanded ? "Show less" : "...more";
+      toggleBtn.setAttribute("aria-expanded", String(expanded));
+    };
+
+    const syncOverflow = () => {
+      if (descEl.scrollHeight > 0 && descEl.clientHeight > 0 && descEl.scrollHeight <= descEl.clientHeight + 2) {
+        descEl.classList.remove("is-collapsed");
+        descBox.classList.remove("is-collapsible", "is-collapsed");
+        toggleBtn.remove();
+      }
+    };
+
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(syncOverflow);
     } else {
-      toggleBtn.addEventListener("click", () => {
-        const collapsed = descEl.classList.toggle("is-collapsed");
-        toggleBtn.textContent = collapsed ? "Show More" : "Show Less";
-        toggleBtn.setAttribute("aria-expanded", String(!collapsed));
-      });
+      syncOverflow();
     }
+
+    toggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const isCollapsed = descEl.classList.contains("is-collapsed");
+      setExpanded(isCollapsed);
+    });
+
+    descBox.addEventListener("click", (e) => {
+      if (!descEl.classList.contains("is-collapsed")) return;
+      if (e.target.closest("a, button")) return;
+      const sel = typeof window.getSelection === "function" ? String(window.getSelection()) : "";
+      if (sel) return;
+      setExpanded(true);
+    });
   }
 
   maybeLazyHydrateYouTube(data, videoId, cat.slug, data.slug).catch(() => {});
