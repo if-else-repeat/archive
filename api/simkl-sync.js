@@ -5,6 +5,7 @@
 // ============================================================
 
 import { safeJson, parseYear, normalizeExternalIds, missingKeyWarning } from "./_lib/normalize.js";
+import { batchLookupPosters } from "./_lib/providers/anilist.js";
 
 const SIMKL_API = "https://api.simkl.com";
 const SIMKL_USER_AGENT = "ArchivePersonalTracker/1.0 (+https://archive.oldmill.in)";
@@ -40,6 +41,18 @@ function isoDate(raw) {
   const trimmed = raw.trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
   return null;
+}
+
+function normalizeSimklPoster(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  const clean = raw.trim();
+  if (!clean) return "";
+  if (/^https?:\/\//i.test(clean)) return clean.replace(/^http:\/\//i, "https://");
+  const trimmedHash = clean.replace(/^\/+/, "").replace(/\.(jpg|jpeg|webp|png)$/i, "").replace(/_(m|ca|w)$/i, "");
+  if (/^[a-z0-9/_-]+$/i.test(trimmedHash)) {
+    return `https://simkl.in/posters/${trimmedHash}_m.jpg`;
+  }
+  return "";
 }
 
 function mapSimklIds(ids = {}) {
@@ -93,22 +106,33 @@ function normalizeSimklEntry(entry, kind) {
     : null;
   const lastWatched = isoDate(entry?.last_watched_at);
   const year = parseYear(obj.year);
+  const posterUrl = normalizeSimklPoster(obj.poster || entry?.poster || "");
 
   const seasons = [];
+  const watchedDatesSet = new Set();
+  if (lastWatched) watchedDatesSet.add(lastWatched);
   let watchedCount = 0;
+
   if (kind !== "movie" && Array.isArray(entry?.seasons)) {
     for (const s of entry.seasons) {
       const seasonNum = Number(s.number ?? 0);
-      const watchedEpisodes = Array.isArray(s.episodes)
-        ? [...new Set(s.episodes.map((ep) => Number(ep.number)).filter((n) => Number.isFinite(n) && n >= 1))].sort((a, b) => a - b)
-        : [];
-      if (watchedEpisodes.length) {
-        watchedCount += watchedEpisodes.length;
+      const watchedEpisodes = [];
+      if (Array.isArray(s.episodes)) {
+        for (const ep of s.episodes) {
+          const epNum = Number(ep?.number);
+          if (Number.isFinite(epNum) && epNum >= 1) watchedEpisodes.push(epNum);
+          const epDate = isoDate(ep?.watched_at);
+          if (epDate) watchedDatesSet.add(epDate);
+        }
+      }
+      const uniqueEps = [...new Set(watchedEpisodes)].sort((a, b) => a - b);
+      if (uniqueEps.length) {
+        watchedCount += uniqueEps.length;
         seasons.push({
           season_number: seasonNum,
           name: seasonNum === 0 ? "Specials" : `Season ${seasonNum}`,
-          episode_count: watchedEpisodes.length,
-          watched_episodes: watchedEpisodes,
+          episode_count: uniqueEps.length,
+          watched_episodes: uniqueEps,
           episodes: [],
         });
       }
@@ -139,6 +163,7 @@ function normalizeSimklEntry(entry, kind) {
     title: obj.title || "",
     year: year ? String(year) : "",
     release_date: year ? String(year) : null,
+    poster_url: posterUrl,
     status,
     score,
     progress,
@@ -148,6 +173,7 @@ function normalizeSimklEntry(entry, kind) {
     started_at: null,
     completed_at: status === "past" ? lastWatched : null,
     last_watched_at: entry?.last_watched_at || null,
+    watched_dates: [...watchedDatesSet].sort(),
     notes: entry?.memo || "",
     external_ids: ids,
     seasons,
@@ -219,6 +245,27 @@ async function handlePull(clientId, accessToken, dateFrom, res) {
   const movies = Array.isArray(data.movies) ? data.movies.map((e) => normalizeSimklEntry(e, "movie")) : [];
   const shows = Array.isArray(data.shows) ? data.shows.map((e) => normalizeSimklEntry(e, "tv")) : [];
   const anime = Array.isArray(data.anime) ? data.anime.map((e) => normalizeSimklEntry(e, "anime")) : [];
+
+  // 3. Batch-resolve anime posters via AniList GraphQL (50 IDs per request, 350ms pause)
+  // Prefer AniList covers for anime lacking a poster URL; keep normalized Simkl poster as fallback.
+  const animeNeedingPoster = anime.filter((item) => !item.poster_url || /simkl\.in\/posters\//i.test(item.poster_url));
+  if (animeNeedingPoster.length) {
+    const malIds = animeNeedingPoster.map((i) => i.external_ids?.mal).filter(Boolean);
+    const anilistIds = animeNeedingPoster.map((i) => i.external_ids?.anilist).filter(Boolean);
+    if (malIds.length || anilistIds.length) {
+      const { byMal, byAnilist } = await batchLookupPosters({ malIds, anilistIds, mediaType: "anime" });
+      for (const item of animeNeedingPoster) {
+        const malKey = item.external_ids?.mal ? String(item.external_ids.mal) : "";
+        const alKey = item.external_ids?.anilist ? String(item.external_ids.anilist) : "";
+        const hit = (malKey && byMal.get(malKey)) || (alKey && byAnilist.get(alKey));
+        if (hit?.poster_url) {
+          item.poster_url = hit.poster_url;
+          if (hit.anilist_id && !item.external_ids.anilist) item.external_ids.anilist = hit.anilist_id;
+          if (hit.mal_id && !item.external_ids.mal) item.external_ids.mal = hit.mal_id;
+        }
+      }
+    }
+  }
 
   return res.status(200).json({
     ok: true,

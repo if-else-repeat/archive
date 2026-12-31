@@ -20,6 +20,7 @@ const ALLOWED_EXACT_HOSTS = new Set([
   "cf.geekdo-images.com",
   "i.ytimg.com",
   "img.youtube.com",
+  "simkl.in",
 ]);
 
 const ALLOWED_SUFFIXES = [
@@ -34,6 +35,7 @@ const ALLOWED_SUFFIXES = [
   ".boardgamegeek.com",
   ".ytimg.com",
   ".youtube.com",
+  ".simkl.in",
 ];
 
 const MAX_BYTES = 10 * 1024 * 1024; // 10 MB safety limit

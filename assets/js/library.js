@@ -2,7 +2,7 @@
 // ARCHIVE: Library
 // One file, one route (/library/:path* -> library.html), three views:
 //   /library                    -> grouped folder grid + custom lists (+ global filter)
-//   /library/:category          -> poster/media grid directly under top bar + filter drawer
+//   /library/:category          -> responsive grid defaulting to Watched (past) + catalog filter/sort
 //   /library/:category/:item    -> single item + seasons/episodes + logs
 // ============================================================
 
@@ -12,70 +12,85 @@ function pathSegments() {
   return i === -1 ? [] : parts.slice(i + 1);
 }
 
-function posterImgHTML(item, cat, color, iconClass = "text-3xl") {
-  const src = window.ArchiveAPI.getPosterObjectUrlSync(item);
-  if (src || item.poster_drive_id) {
-    return `<img src="${ArchiveUI.esc(src)}" data-poster-drive-id="${ArchiveUI.esc(item.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(item.poster_url || "")}" class="w-full h-full object-cover" alt=""/>`;
-  }
-  return `<span class="material-symbols-outlined ${iconClass}" style="color:${color}">${cat ? cat.icon : "bookmark"}</span>`;
+function normPoster(raw) {
+  return window.ArchiveAPI?.normalizePosterUrl ? window.ArchiveAPI.normalizePosterUrl(raw) : (raw || "");
 }
 
-// ---------------- Filter & Sort Engine ----------------
+function posterImgHTML(item, cat, color, iconClass = "text-3xl") {
+  const src = window.ArchiveAPI.getPosterObjectUrlSync(item);
+  const fallback = normPoster(item.poster_url || "");
+  if (src || item.poster_drive_id || fallback) {
+    return `<img src="${ArchiveUI.esc(src || fallback)}" data-poster-drive-id="${ArchiveUI.esc(item.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(fallback)}" data-poster-title="${ArchiveUI.esc(item.title || "")}" referrerpolicy="no-referrer" loading="lazy" decoding="async" class="w-full h-full object-cover" alt=""/>`;
+  }
+  return `<div class="poster-placeholder"><span>${ArchiveUI.esc(item.title || cat?.label || "UNTITLED")}</span></div>`;
+}
+
+// ---------------- Catalog Filter & Sort Engine ----------------
 
 const CURRENT_YEAR = new Date().getFullYear();
 
 function defaultFilterState() {
   return {
-    statuses: [],        // empty = All
-    watchedThisYear: false,
-    releasedThisYear: false,
-    decade: "",          // "", String(CURRENT_YEAR), String(CURRENT_YEAR-1), "2020s", "2010s", "2000s", "1990s", "classic"
-    rating: "",          // "", "rated", "unrated", "9", "8", "7", "6", "under6"
+    status: "past",        // Default to Watched / Read / Played only; "all" shows everything
+    sort: "watched_date",  // "watched_date" | "release_year" | "rating" | "title"
+    dir: "desc",           // "desc" | "asc"
+    watchedYear: "",       // "" | "this_year" | "YYYY"
+    releaseFilter: "",     // "" | "this_year" | "YYYY" | "2020s" | "2010s" | ...
+    rating: "",            // "" | "6" | "7" | "8" | "9" | "unrated"
     repeated: false,
     hasNotes: false,
-    listId: "",
-    sort: "updated_desc",
   };
 }
 
 const filterStateByKey = new Map();
 let filterDrawerOpen = false;
-let currentFilterScope = null; // { key, categorySlug, cat, allItems, lists, onApply }
+let currentFilterScope = null; // { key, categorySlug, cat, allItems, onApply }
 
-function getFilterState(key) {
-  if (!filterStateByKey.has(key)) {
-    filterStateByKey.set(key, readFiltersFromUrl(key));
-  }
-  return filterStateByKey.get(key);
+function isNonDefaultFilter(state) {
+  return (
+    state.status !== "past" ||
+    state.sort !== "watched_date" ||
+    state.dir !== "desc" ||
+    Boolean(state.watchedYear) ||
+    Boolean(state.releaseFilter) ||
+    Boolean(state.rating) ||
+    Boolean(state.repeated) ||
+    Boolean(state.hasNotes)
+  );
 }
 
 function readFiltersFromUrl() {
   const state = defaultFilterState();
   const params = new URLSearchParams(window.location.search);
   const st = params.get("status");
-  if (st) state.statuses = st.split(",").map((s) => s.trim()).filter(Boolean);
-  if (params.get("this_year") === "1") state.watchedThisYear = true;
-  if (params.get("released_this_year") === "1") state.releasedThisYear = true;
-  if (params.get("decade")) state.decade = params.get("decade");
+  if (st) state.status = st.trim().toLowerCase();
+  if (params.get("sort")) state.sort = params.get("sort");
+  if (params.get("dir") === "asc" || params.get("dir") === "desc") state.dir = params.get("dir");
+  if (params.get("wy")) state.watchedYear = params.get("wy");
+  if (params.get("ry")) state.releaseFilter = params.get("ry");
   if (params.get("rating")) state.rating = params.get("rating");
   if (params.get("repeated") === "1") state.repeated = true;
   if (params.get("notes") === "1") state.hasNotes = true;
-  if (params.get("list")) state.listId = params.get("list");
-  if (params.get("sort")) state.sort = params.get("sort");
   return state;
+}
+
+function getFilterState(key) {
+  if (!filterStateByKey.has(key)) {
+    filterStateByKey.set(key, readFiltersFromUrl());
+  }
+  return filterStateByKey.get(key);
 }
 
 function writeFiltersToUrl(state) {
   const params = new URLSearchParams();
-  if (state.statuses.length) params.set("status", state.statuses.join(","));
-  if (state.watchedThisYear) params.set("this_year", "1");
-  if (state.releasedThisYear) params.set("released_this_year", "1");
-  if (state.decade) params.set("decade", state.decade);
+  if (state.status !== "past") params.set("status", state.status);
+  if (state.sort !== "watched_date") params.set("sort", state.sort);
+  if (state.dir !== "desc") params.set("dir", state.dir);
+  if (state.watchedYear) params.set("wy", state.watchedYear);
+  if (state.releaseFilter) params.set("ry", state.releaseFilter);
   if (state.rating) params.set("rating", state.rating);
   if (state.repeated) params.set("repeated", "1");
   if (state.hasNotes) params.set("notes", "1");
-  if (state.listId) params.set("list", state.listId);
-  if (state.sort && state.sort !== "updated_desc") params.set("sort", state.sort);
 
   const qs = params.toString();
   const nextUrl = window.location.pathname + (qs ? `?${qs}` : "");
@@ -84,20 +99,6 @@ function writeFiltersToUrl(state) {
   } catch {
     // ignore history errors
   }
-}
-
-function countActiveFilters(state) {
-  let n = 0;
-  if (state.statuses.length) n += 1;
-  if (state.watchedThisYear) n += 1;
-  if (state.releasedThisYear) n += 1;
-  if (state.decade) n += 1;
-  if (state.rating) n += 1;
-  if (state.repeated) n += 1;
-  if (state.hasNotes) n += 1;
-  if (state.listId) n += 1;
-  if (state.sort && state.sort !== "updated_desc") n += 1;
-  return n;
 }
 
 function extractYearNumber(raw) {
@@ -110,54 +111,125 @@ function itemReleaseYear(item) {
   return extractYearNumber(item.year) ?? extractYearNumber(item.release_date);
 }
 
-function itemCompletedInYear(item, targetYear) {
-  const candidates = [];
-  if (item.completed_at) candidates.push(item.completed_at);
-  if (item.last_watched_at) candidates.push(item.last_watched_at);
+function itemWatchedYears(item) {
+  const years = new Set();
+  const add = (val) => {
+    const yr = extractYearNumber(val);
+    if (yr) years.add(yr);
+  };
+  add(item.last_watched_at);
+  add(item.completed_at);
   if (Array.isArray(item.watched_dates)) {
-    for (const d of item.watched_dates) candidates.push(d);
+    for (const d of item.watched_dates) add(d);
   }
-  return candidates.some((val) => {
-    const str = String(val || "");
-    if (str.startsWith(String(targetYear))) return true;
+  return years;
+}
+
+function itemExperienceMs(item) {
+  if (window.ArchiveAPI?.experienceTimestampMs) {
+    return window.ArchiveAPI.experienceTimestampMs(item);
+  }
+  const parse = (raw) => {
+    if (!raw) return 0;
+    const str = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+      const ms = Date.parse(`${str}T12:00:00Z`);
+      return Number.isFinite(ms) ? ms : 0;
+    }
     const ms = Date.parse(str);
-    return Number.isFinite(ms) && new Date(ms).getFullYear() === targetYear;
-  });
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  let watchedMs = parse(item.last_watched_at);
+  if (Array.isArray(item.watched_dates)) {
+    for (const d of item.watched_dates) {
+      const ms = parse(d);
+      if (ms > watchedMs) watchedMs = ms;
+    }
+  }
+  if (watchedMs > 0) return watchedMs;
+  const compMs = parse(item.completed_at);
+  if (compMs > 0) return compMs;
+  const updMs = parse(item.updated_at);
+  if (updMs > 0) return updMs;
+  return parse(item.added_at || item.created_at);
+}
+
+function buildDynamicYearOptions(items) {
+  const watchedYearSet = new Set();
+  const releaseYearSet = new Set();
+  const releaseDecadeSet = new Set();
+
+  for (const item of items || []) {
+    for (const y of itemWatchedYears(item)) watchedYearSet.add(y);
+    const ry = itemReleaseYear(item);
+    if (ry) {
+      releaseYearSet.add(ry);
+      releaseDecadeSet.add(ry < 1980 ? "classic" : `${Math.floor(ry / 10) * 10}s`);
+    }
+  }
+
+  const hasWatchedThisYear = watchedYearSet.has(CURRENT_YEAR);
+  const pastWatchedYears = [...watchedYearSet]
+    .filter((y) => y !== CURRENT_YEAR)
+    .sort((a, b) => b - a);
+
+  const hasReleasedThisYear = releaseYearSet.has(CURRENT_YEAR);
+  const recentDecades = [...releaseDecadeSet]
+    .filter((d) => d !== "classic")
+    .sort((a, b) => Number(b.slice(0, 4)) - Number(a.slice(0, 4)));
+  if (releaseDecadeSet.has("classic")) recentDecades.push("classic");
+
+  return {
+    hasWatchedThisYear,
+    pastWatchedYears,
+    hasReleasedThisYear,
+    releaseDecades: recentDecades,
+  };
+}
+
+function orderedStatusesForPanel(mediaTypeOrSlug) {
+  const allowed = window.getAllowedStatuses(mediaTypeOrSlug || "default");
+  const rank = { past: 0, present: 1, future: 2, paused: 3, dropped: 4 };
+  return allowed.slice().sort((a, b) => (rank[a.value] ?? 9) - (rank[b.value] ?? 9));
 }
 
 function applyFiltersAndSort(items, state) {
   const { normalizeStatus } = window.ArchiveConfigHelpers;
-  const statusSet = new Set(state.statuses.map((s) => normalizeStatus(s)));
+  const targetStatus = state.status && state.status !== "all" ? normalizeStatus(state.status) : null;
 
-  let out = items.filter((item) => {
-    if (statusSet.size > 0 && !statusSet.has(normalizeStatus(item.status))) return false;
-    if (state.listId && !(Array.isArray(item.list_ids) && item.list_ids.includes(state.listId))) return false;
-    if (state.watchedThisYear && !itemCompletedInYear(item, CURRENT_YEAR)) return false;
+  const filtered = (items || []).filter((item) => {
+    if (targetStatus && normalizeStatus(item.status) !== targetStatus) return false;
 
-    const relYear = itemReleaseYear(item);
-    if (state.releasedThisYear && relYear !== CURRENT_YEAR) return false;
+    if (state.watchedYear) {
+      const yrs = itemWatchedYears(item);
+      const targetYr = state.watchedYear === "this_year" ? CURRENT_YEAR : Number(state.watchedYear);
+      if (!yrs.has(targetYr)) return false;
+    }
 
-    if (state.decade) {
-      if (!relYear) return false;
-      if (state.decade === String(CURRENT_YEAR) && relYear !== CURRENT_YEAR) return false;
-      else if (state.decade === String(CURRENT_YEAR - 1) && relYear !== CURRENT_YEAR - 1) return false;
-      else if (state.decade === "2020s" && (relYear < 2020 || relYear > 2029)) return false;
-      else if (state.decade === "2010s" && (relYear < 2010 || relYear > 2019)) return false;
-      else if (state.decade === "2000s" && (relYear < 2000 || relYear > 2009)) return false;
-      else if (state.decade === "1990s" && (relYear < 1990 || relYear > 1999)) return false;
-      else if (state.decade === "classic" && relYear >= 1990) return false;
+    if (state.releaseFilter) {
+      const ry = itemReleaseYear(item);
+      if (!ry) return false;
+      if (state.releaseFilter === "this_year") {
+        if (ry !== CURRENT_YEAR) return false;
+      } else if (state.releaseFilter === "classic") {
+        if (ry >= 1980) return false;
+      } else if (/^\d{4}s$/.test(state.releaseFilter)) {
+        const start = Number(state.releaseFilter.slice(0, 4));
+        if (ry < start || ry > start + 9) return false;
+      } else if (ry !== Number(state.releaseFilter)) {
+        return false;
+      }
     }
 
     if (state.rating) {
       const hasScore = item.score !== null && item.score !== undefined && Number.isFinite(Number(item.score));
       const score = hasScore ? Number(item.score) : null;
-      if (state.rating === "rated" && !hasScore) return false;
-      if (state.rating === "unrated" && hasScore) return false;
-      if (state.rating === "9" && (!hasScore || score < 9)) return false;
-      if (state.rating === "8" && (!hasScore || score < 8)) return false;
-      if (state.rating === "7" && (!hasScore || score < 7)) return false;
-      if (state.rating === "6" && (!hasScore || score < 6)) return false;
-      if (state.rating === "under6" && (!hasScore || score >= 6)) return false;
+      if (state.rating === "unrated") {
+        if (hasScore) return false;
+      } else {
+        const minScore = Number(state.rating);
+        if (!hasScore || score < minScore) return false;
+      }
     }
 
     if (state.repeated) {
@@ -167,39 +239,59 @@ function applyFiltersAndSort(items, state) {
     }
 
     if (state.hasNotes) {
-      const noteText = String(item.notes || item.note || "").trim();
-      if (!noteText) return false;
+      if (!String(item.notes || item.note || "").trim()) return false;
     }
 
     return true;
   });
 
-  const sorted = out.slice();
-  switch (state.sort) {
-    case "added_desc":
-      sorted.sort((a, b) => new Date(b.added_at || b.created_at || 0) - new Date(a.added_at || a.created_at || 0));
-      break;
-    case "year_desc":
-      sorted.sort((a, b) => (itemReleaseYear(b) ?? -1) - (itemReleaseYear(a) ?? -1));
-      break;
-    case "year_asc":
-      sorted.sort((a, b) => (itemReleaseYear(a) ?? 99999) - (itemReleaseYear(b) ?? 99999));
-      break;
-    case "rating_desc":
-      sorted.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-      break;
-    case "rating_asc":
-      sorted.sort((a, b) => (a.score ?? 999) - (b.score ?? 999));
-      break;
-    case "title_asc":
-      sorted.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
-      break;
-    case "updated_desc":
-    default:
-      sorted.sort((a, b) => new Date(b.updated_at || b.added_at || 0) - new Date(a.updated_at || a.added_at || 0));
-      break;
-  }
+  const mult = state.dir === "asc" ? 1 : -1;
+  const sorted = filtered.slice();
+  sorted.sort((a, b) => {
+    switch (state.sort) {
+      case "release_year": {
+        const ya = itemReleaseYear(a);
+        const yb = itemReleaseYear(b);
+        if (ya === null && yb === null) return 0;
+        if (ya === null) return 1;
+        if (yb === null) return -1;
+        return (ya - yb) * mult;
+      }
+      case "rating": {
+        const sa = a.score !== null && a.score !== undefined && Number.isFinite(Number(a.score)) ? Number(a.score) : null;
+        const sb = b.score !== null && b.score !== undefined && Number.isFinite(Number(b.score)) ? Number(b.score) : null;
+        if (sa === null && sb === null) return 0;
+        if (sa === null) return 1;
+        if (sb === null) return -1;
+        return (sa - sb) * mult;
+      }
+      case "title":
+        return String(a.title || "").localeCompare(String(b.title || "")) * mult;
+      case "watched_date":
+      default: {
+        const ta = itemExperienceMs(a);
+        const tb = itemExperienceMs(b);
+        if (ta === 0 && tb === 0) return 0;
+        if (ta === 0) return 1;
+        if (tb === 0) return -1;
+        return (ta - tb) * mult;
+      }
+    }
+  });
   return sorted;
+}
+
+function positionDesktopPopover(drawer) {
+  if (!drawer || window.innerWidth < 768) return;
+  const btn = document.getElementById("header-filter-btn");
+  if (!btn) return;
+  const rect = btn.getBoundingClientRect();
+  const width = 340;
+  const rightOffset = Math.max(12, window.innerWidth - rect.right);
+  const clampedRight = Math.min(rightOffset, Math.max(12, window.innerWidth - width - 12));
+  drawer.style.top = `${Math.round(rect.bottom + 8)}px`;
+  drawer.style.right = `${Math.round(clampedRight)}px`;
+  drawer.style.left = "auto";
 }
 
 function closeFilterDrawer() {
@@ -208,88 +300,112 @@ function closeFilterDrawer() {
   document.getElementById("filter-drawer")?.remove();
   if (currentFilterScope) {
     const state = getFilterState(currentFilterScope.key);
-    ArchiveUI.setFilterButtonState(countActiveFilters(state), false);
+    ArchiveUI.setFilterButtonState(isNonDefaultFilter(state), false);
   }
 }
 
 function toggleFilterDrawer() {
-  if (filterDrawerOpen) {
-    closeFilterDrawer();
-  } else {
-    openFilterDrawer();
+  if (filterDrawerOpen) closeFilterDrawer();
+  else openFilterDrawer();
+}
+
+function resetFiltersForScope(key) {
+  const fresh = defaultFilterState();
+  filterStateByKey.set(key, fresh);
+  writeFiltersToUrl(fresh);
+  ArchiveUI.setFilterButtonState(false, filterDrawerOpen);
+  if (currentFilterScope && currentFilterScope.key === key) {
+    currentFilterScope.onApply();
+    if (filterDrawerOpen) renderFilterDrawerContents();
   }
 }
 
 function renderFilterDrawerContents() {
   const drawer = document.getElementById("filter-drawer");
   if (!drawer || !currentFilterScope) return;
-  const { key, categorySlug, allItems, lists } = currentFilterScope;
+
+  const { key, categorySlug, allItems } = currentFilterScope;
   const state = getFilterState(key);
-  const statuses = window.getAllowedStatuses(categorySlug || "default");
-  const mCfg = window.ArchiveConfigHelpers.mediaStatusConfig(categorySlug || "default");
+  const mKey = categorySlug || "default";
+  const mCfg = window.ArchiveConfigHelpers.mediaStatusConfig(mKey);
   const completedVerb = mCfg.completedVerb || "Finished";
-  const repeatLabel = mCfg.repeatLabel || "Rewatched / Repeated";
+  const repeatToggleLabel = mCfg.completedVerb === "Read"
+    ? "Reread"
+    : mCfg.completedVerb === "Played"
+    ? "Replayed"
+    : "Rewatched";
+
+  const statuses = orderedStatusesForPanel(mKey);
+  const dynamicYears = buildDynamicYearOptions(allItems);
   const matched = applyFiltersAndSort(allItems, state);
 
   const ratingOptions = [
-    ["", "All"],
-    ["rated", "Rated Only"],
-    ["unrated", "Unrated"],
-    ["9", "9+"],
-    ["8", "8+"],
-    ["7", "7+"],
+    ["", "Any"],
     ["6", "6+"],
-    ["under6", "Under 6"],
+    ["7", "7+"],
+    ["8", "8+"],
+    ["9", "9+"],
+    ["unrated", "Unrated"],
   ];
 
-  drawer.innerHTML = `
-    <div class="filter-drawer-inner">
-      <div class="flex items-center justify-between gap-2 mb-3">
-        <span class="font-meta-mono text-[11px] font-bold uppercase text-primary tracking-wider">Filter &amp; Sort</span>
-        <button type="button" id="filter-close-btn" class="brut-btn-sm" aria-label="Close filters">Close</button>
-      </div>
+  // Keep current value visible if set from URL even when empty
+  const watchedYearOptions = [`<option value="" ${state.watchedYear === "" ? "selected" : ""}>Anytime</option>`];
+  if (dynamicYears.hasWatchedThisYear || state.watchedYear === "this_year") {
+    watchedYearOptions.push(`<option value="this_year" ${state.watchedYear === "this_year" ? "selected" : ""}>This Year (${CURRENT_YEAR})</option>`);
+  }
+  for (const yr of dynamicYears.pastWatchedYears) {
+    watchedYearOptions.push(`<option value="${yr}" ${state.watchedYear === String(yr) ? "selected" : ""}>${yr}</option>`);
+  }
 
+  const releaseOptions = [`<option value="" ${state.releaseFilter === "" ? "selected" : ""}>Anytime</option>`];
+  if (dynamicYears.hasReleasedThisYear || state.releaseFilter === "this_year") {
+    releaseOptions.push(`<option value="this_year" ${state.releaseFilter === "this_year" ? "selected" : ""}>This Year (${CURRENT_YEAR})</option>`);
+  }
+  for (const dec of dynamicYears.releaseDecades) {
+    const label = dec === "classic" ? "Classic (<1980)" : dec;
+    releaseOptions.push(`<option value="${dec}" ${state.releaseFilter === dec ? "selected" : ""}>${label}</option>`);
+  }
+
+  drawer.innerHTML = `
+    <div class="filter-drawer-head">
+      <span class="font-meta-mono text-[11px] font-bold uppercase text-primary tracking-wider">Filter &amp; Sort</span>
+      <button type="button" id="filter-close-btn" class="brut-btn-sm" aria-label="Close">Close</button>
+    </div>
+
+    <div class="filter-drawer-body">
       <div class="filter-section">
         <span class="filter-section-label">Status</span>
         <div class="filter-chip-group">
-          <button type="button" class="filter-chip js-f-status ${state.statuses.length === 0 ? "active" : ""}" data-status="">All</button>
-          ${statuses.map((s) => `<button type="button" class="filter-chip js-f-status ${state.statuses.includes(s.value) ? "active" : ""}" data-status="${s.value}">${ArchiveUI.esc(s.label)}</button>`).join("")}
+          ${statuses.map((s) => `<button type="button" class="filter-chip js-f-status ${state.status === s.value ? "active" : ""}" data-status="${s.value}">${ArchiveUI.esc(s.label)}</button>`).join("")}
+          <button type="button" class="filter-chip js-f-status ${state.status === "all" ? "active" : ""}" data-status="all">All</button>
         </div>
       </div>
 
       <div class="filter-section">
-        <span class="filter-section-label">Time &amp; Year</span>
-        <div class="filter-chip-group mb-2">
-          <button type="button" id="f-this-year" class="filter-chip ${state.watchedThisYear ? "active" : ""}">${ArchiveUI.esc(completedVerb)} This Year (${CURRENT_YEAR})</button>
-          <button type="button" id="f-released-year" class="filter-chip ${state.releasedThisYear ? "active" : ""}">Released This Year (${CURRENT_YEAR})</button>
+        <label for="f-sort-field" class="filter-section-label">Sort</label>
+        <div class="filter-sort-row">
+          <select id="f-sort-field" class="filter-select">
+            <option value="watched_date" ${state.sort === "watched_date" ? "selected" : ""}>${ArchiveUI.esc(completedVerb)} Date</option>
+            <option value="release_year" ${state.sort === "release_year" ? "selected" : ""}>Release Year</option>
+            <option value="rating" ${state.sort === "rating" ? "selected" : ""}>Rating</option>
+            <option value="title" ${state.sort === "title" ? "selected" : ""}>Title</option>
+          </select>
+          <button type="button" id="f-sort-dir" class="filter-dir-btn" aria-label="Toggle sort direction">
+            ${state.dir === "asc" ? "Asc ↑" : "Desc ↓"}
+          </button>
         </div>
       </div>
 
-      <div class="filter-grid-2">
-        <div>
-          <label for="f-decade-select" class="filter-section-label">Release Year / Decade</label>
-          <select id="f-decade-select" class="filter-select">
-            <option value="" ${state.decade === "" ? "selected" : ""}>All Years</option>
-            <option value="${CURRENT_YEAR}" ${state.decade === String(CURRENT_YEAR) ? "selected" : ""}>${CURRENT_YEAR}</option>
-            <option value="${CURRENT_YEAR - 1}" ${state.decade === String(CURRENT_YEAR - 1) ? "selected" : ""}>${CURRENT_YEAR - 1}</option>
-            <option value="2020s" ${state.decade === "2020s" ? "selected" : ""}>2020s</option>
-            <option value="2010s" ${state.decade === "2010s" ? "selected" : ""}>2010s</option>
-            <option value="2000s" ${state.decade === "2000s" ? "selected" : ""}>2000s</option>
-            <option value="1990s" ${state.decade === "1990s" ? "selected" : ""}>1990s</option>
-            <option value="classic" ${state.decade === "classic" ? "selected" : ""}>Classic (&lt;1990)</option>
-          </select>
-        </div>
-        <div>
-          <label for="f-sort-select" class="filter-section-label">Sort By</label>
-          <select id="f-sort-select" class="filter-select">
-            <option value="updated_desc" ${state.sort === "updated_desc" ? "selected" : ""}>Recently Updated</option>
-            <option value="added_desc" ${state.sort === "added_desc" ? "selected" : ""}>Recently Added</option>
-            <option value="year_desc" ${state.sort === "year_desc" ? "selected" : ""}>Release Year (Newest)</option>
-            <option value="year_asc" ${state.sort === "year_asc" ? "selected" : ""}>Release Year (Oldest)</option>
-            <option value="rating_desc" ${state.sort === "rating_desc" ? "selected" : ""}>Rating (High to Low)</option>
-            <option value="rating_asc" ${state.sort === "rating_asc" ? "selected" : ""}>Rating (Low to High)</option>
-            <option value="title_asc" ${state.sort === "title_asc" ? "selected" : ""}>Title (A to Z)</option>
-          </select>
+      <div class="filter-section">
+        <div class="filter-year-grid">
+          <div>
+            <label for="f-watched-year" class="filter-section-label">${ArchiveUI.esc(completedVerb)} Year</label>
+            <select id="f-watched-year" class="filter-select">${watchedYearOptions.join("")}</select>
+          </div>
+          <div>
+            <label for="f-release-year" class="filter-section-label">Release Year</label>
+            <select id="f-release-year" class="filter-select">${releaseOptions.join("")}</select>
+          </div>
         </div>
       </div>
 
@@ -301,65 +417,52 @@ function renderFilterDrawerContents() {
       </div>
 
       <div class="filter-section">
-        <span class="filter-section-label">More</span>
+        <span class="filter-section-label">Refinements</span>
         <div class="filter-chip-group">
-          <button type="button" id="f-repeated" class="filter-chip ${state.repeated ? "active" : ""}">${ArchiveUI.esc(repeatLabel)}</button>
+          <button type="button" id="f-repeated" class="filter-chip ${state.repeated ? "active" : ""}">${ArchiveUI.esc(repeatToggleLabel)}</button>
           <button type="button" id="f-has-notes" class="filter-chip ${state.hasNotes ? "active" : ""}">Has Notes</button>
         </div>
       </div>
+    </div>
 
-      ${lists?.length ? `
-      <div class="filter-section">
-        <span class="filter-section-label">Custom Lists</span>
-        <div class="filter-chip-group">
-          <button type="button" class="filter-chip js-f-list ${state.listId === "" ? "active" : ""}" data-list-id="">All Lists</button>
-          ${lists.map((l) => `<button type="button" class="filter-chip js-f-list ${state.listId === l.id ? "active" : ""}" data-list-id="${ArchiveUI.esc(l.id)}">${ArchiveUI.esc(l.name)}</button>`).join("")}
-        </div>
-      </div>` : ""}
-
-      <div class="filter-footer">
-        <span id="filter-live-count" class="font-meta-mono text-[10px] text-brut-yellow uppercase">Showing ${matched.length} of ${allItems.length}</span>
-        <button type="button" id="filter-reset-all" class="brut-btn-sm danger">Reset All</button>
-      </div>
-    </div>`;
+    <div class="filter-drawer-footer">
+      <button type="button" id="filter-reset-all" class="filter-reset-link">Reset</button>
+      <button type="button" id="filter-apply-btn" class="filter-apply-btn">Show ${matched.length} ${matched.length === 1 ? "item" : "items"}</button>
+    </div>
+  `;
 
   const applyAndRefresh = () => {
     writeFiltersToUrl(state);
-    ArchiveUI.setFilterButtonState(countActiveFilters(state), filterDrawerOpen);
+    ArchiveUI.setFilterButtonState(isNonDefaultFilter(state), filterDrawerOpen);
     currentFilterScope.onApply();
     renderFilterDrawerContents();
   };
 
   document.getElementById("filter-close-btn")?.addEventListener("click", closeFilterDrawer);
+  document.getElementById("filter-apply-btn")?.addEventListener("click", closeFilterDrawer);
+  document.getElementById("filter-reset-all")?.addEventListener("click", () => resetFiltersForScope(key));
+
   drawer.querySelectorAll(".js-f-status").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const val = btn.dataset.status;
-      if (!val) {
-        state.statuses = [];
-      } else {
-        const set = new Set(state.statuses);
-        if (set.has(val)) set.delete(val);
-        else set.add(val);
-        state.statuses = [...set];
-      }
+      state.status = btn.dataset.status || "past";
       applyAndRefresh();
     });
   });
 
-  document.getElementById("f-this-year")?.addEventListener("click", () => {
-    state.watchedThisYear = !state.watchedThisYear;
-    applyAndRefresh();
-  });
-  document.getElementById("f-released-year")?.addEventListener("click", () => {
-    state.releasedThisYear = !state.releasedThisYear;
-    applyAndRefresh();
-  });
-  document.getElementById("f-decade-select")?.addEventListener("change", (e) => {
-    state.decade = e.target.value;
-    applyAndRefresh();
-  });
-  document.getElementById("f-sort-select")?.addEventListener("change", (e) => {
+  document.getElementById("f-sort-field")?.addEventListener("change", (e) => {
     state.sort = e.target.value;
+    applyAndRefresh();
+  });
+  document.getElementById("f-sort-dir")?.addEventListener("click", () => {
+    state.dir = state.dir === "desc" ? "asc" : "desc";
+    applyAndRefresh();
+  });
+  document.getElementById("f-watched-year")?.addEventListener("change", (e) => {
+    state.watchedYear = e.target.value;
+    applyAndRefresh();
+  });
+  document.getElementById("f-release-year")?.addEventListener("change", (e) => {
+    state.releaseFilter = e.target.value;
     applyAndRefresh();
   });
   drawer.querySelectorAll(".js-f-rating").forEach((btn) => {
@@ -376,26 +479,6 @@ function renderFilterDrawerContents() {
     state.hasNotes = !state.hasNotes;
     applyAndRefresh();
   });
-  drawer.querySelectorAll(".js-f-list").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.listId = btn.dataset.listId || "";
-      applyAndRefresh();
-    });
-  });
-  document.getElementById("filter-reset-all")?.addEventListener("click", () => {
-    resetFiltersForScope(key);
-  });
-}
-
-function resetFiltersForScope(key) {
-  const fresh = defaultFilterState();
-  filterStateByKey.set(key, fresh);
-  writeFiltersToUrl(fresh);
-  ArchiveUI.setFilterButtonState(0, filterDrawerOpen);
-  if (currentFilterScope && currentFilterScope.key === key) {
-    currentFilterScope.onApply();
-    if (filterDrawerOpen) renderFilterDrawerContents();
-  }
 }
 
 function openFilterDrawer() {
@@ -417,9 +500,11 @@ function openFilterDrawer() {
   document.body.appendChild(backdrop);
   document.body.appendChild(drawer);
 
+  positionDesktopPopover(drawer);
   renderFilterDrawerContents();
+
   const state = getFilterState(currentFilterScope.key);
-  ArchiveUI.setFilterButtonState(countActiveFilters(state), true);
+  ArchiveUI.setFilterButtonState(isNonDefaultFilter(state), true);
 }
 
 // ---------------- depth 0: folder grid + custom lists ----------------
@@ -448,10 +533,10 @@ async function renderFolderGrid() {
   const filterKey = "__all__";
   const state = getFilterState(filterKey);
   const drawGridContent = () => {
-    const activeCount = countActiveFilters(state);
-    ArchiveUI.setFilterButtonState(activeCount, filterDrawerOpen);
+    const customActive = isNonDefaultFilter(state);
+    ArchiveUI.setFilterButtonState(customActive, filterDrawerOpen);
 
-    if (activeCount > 0) {
+    if (customActive) {
       const matched = applyFiltersAndSort(allItems, state);
       root.innerHTML = matched.length
         ? `<div class="poster-grid">${matched.map((item) => {
@@ -461,7 +546,7 @@ async function renderFolderGrid() {
           }).join("")}</div>`
         : `<div class="folder-empty">
             <div class="mb-3">NO MATCHES</div>
-            <button type="button" id="empty-reset-filters" class="brut-btn-sm primary">Reset Filters</button>
+            <button type="button" id="empty-reset-filters" class="brut-btn-sm primary">Reset</button>
           </div>`;
       document.getElementById("empty-reset-filters")?.addEventListener("click", () => resetFiltersForScope(filterKey));
       window.ArchiveAPI.hydratePostersIn(root);
@@ -560,14 +645,13 @@ async function renderFolderGrid() {
     categorySlug: null,
     cat: null,
     allItems,
-    lists,
     onApply: drawGridContent,
   };
   ArchiveUI.setFilterToggleHandler(toggleFilterDrawer);
   drawGridContent();
 }
 
-// ---------------- depth 1: room detail (top-bar collapsed layout) ----------------
+// ---------------- depth 1: room detail ----------------
 
 function cardStatusLabel(item, cat) {
   return window.getStatusLabel(item.media_type || cat?.slug, item.status);
@@ -589,6 +673,7 @@ function posterCardHTML(item, cat, color) {
     </div>
   </a>`;
 }
+
 function horizontalCardHTML(item, cat, color) {
   const lbl = cardStatusLabel(item, cat);
   return `
@@ -605,6 +690,7 @@ function horizontalCardHTML(item, cat, color) {
     </div>
   </a>`;
 }
+
 function infoCardHTML(item, cat, color) {
   const noteText = item.notes || item.note || "";
   return `
@@ -632,10 +718,14 @@ async function renderRoom(slug) {
 
   ArchiveUI.setHeaderContext({ category: cat, showFilter: true, addPreset: cat.slug });
 
-  const [allItems, lists] = await Promise.all([
-    window.ArchiveAPI.fetchItems(slug),
-    window.ArchiveAPI.fetchLists(),
-  ]);
+  const allItems = await window.ArchiveAPI.fetchItems(slug);
+
+  // Silent one-time self-healing pass for existing anime items with missing/raw-hash posters
+  if (slug === "anime") {
+    setTimeout(() => {
+      window.ArchiveAPI?.repairAnimePosters?.().catch(() => {});
+    }, 100);
+  }
 
   const filterKey = cat.slug;
   const state = getFilterState(filterKey);
@@ -643,8 +733,8 @@ async function renderRoom(slug) {
   const gridClass = arch.gridStyle === "poster" ? "poster-grid" : arch.gridStyle === "horizontal" ? "horizontal-grid" : "info-grid";
 
   const drawRoomGrid = () => {
-    const activeCount = countActiveFilters(state);
-    ArchiveUI.setFilterButtonState(activeCount, filterDrawerOpen);
+    const customActive = isNonDefaultFilter(state);
+    ArchiveUI.setFilterButtonState(customActive, filterDrawerOpen);
     const items = applyFiltersAndSort(allItems, state);
 
     if (!allItems.length) {
@@ -653,11 +743,29 @@ async function renderRoom(slug) {
     }
 
     if (!items.length) {
+      const futureLbl = window.getStatusLabel(cat.slug, "future");
+      const currentStatusLbl = state.status === "all" ? "ALL" : window.getStatusLabel(cat.slug, state.status).toUpperCase();
       root.innerHTML = `
         <div class="folder-empty">
-          <div class="mb-3">NO MATCHES</div>
-          <button type="button" id="empty-reset-filters" class="brut-btn-sm primary">Reset Filters</button>
+          <div class="mb-3">NO ${ArchiveUI.esc(currentStatusLbl)} ITEMS</div>
+          <div class="flex flex-wrap justify-center gap-2">
+            ${state.status === "past"
+              ? `<button type="button" id="empty-switch-future" class="brut-btn-sm primary">${ArchiveUI.esc(futureLbl)}</button>
+                 <button type="button" id="empty-switch-all" class="brut-btn-sm">All</button>`
+              : `<button type="button" id="empty-reset-filters" class="brut-btn-sm primary">Reset</button>`}
+          </div>
         </div>`;
+
+      document.getElementById("empty-switch-future")?.addEventListener("click", () => {
+        state.status = "future";
+        writeFiltersToUrl(state);
+        drawRoomGrid();
+      });
+      document.getElementById("empty-switch-all")?.addEventListener("click", () => {
+        state.status = "all";
+        writeFiltersToUrl(state);
+        drawRoomGrid();
+      });
       document.getElementById("empty-reset-filters")?.addEventListener("click", () => resetFiltersForScope(filterKey));
       return;
     }
@@ -671,7 +779,6 @@ async function renderRoom(slug) {
     categorySlug: cat.slug,
     cat,
     allItems,
-    lists,
     onApply: drawRoomGrid,
   };
   ArchiveUI.setFilterToggleHandler(toggleFilterDrawer);
@@ -869,7 +976,6 @@ async function renderItem(category, itemSlug) {
   ArchiveUI.wirePosterEdit(data.id, () => renderItem(category, itemSlug));
   window.onArchiveItemAdded = () => renderItem(category, itemSlug);
 
-  // Quick +1 progress & +1 repeat
   document.getElementById("bump-progress-btn")?.addEventListener("click", async () => {
     const next = (data.progress || 0) + 1;
     await window.ArchiveAPI.updateItem(data.id, { progress: next });
@@ -881,7 +987,6 @@ async function renderItem(category, itemSlug) {
     renderItem(category, itemSlug);
   });
 
-  // Medium-specific status dropdown
   if (allowedStatuses.length > 1) {
     document.getElementById("status-pill-btn")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -913,7 +1018,6 @@ async function renderItem(category, itemSlug) {
     });
   }
 
-  // Quick custom list toggles
   root.querySelectorAll(".js-item-list-toggle").forEach((btn) => btn.addEventListener("click", async () => {
     const lid = btn.dataset.listId;
     const set = new Set(data.list_ids || []);
@@ -923,7 +1027,6 @@ async function renderItem(category, itemSlug) {
     renderItem(category, itemSlug);
   }));
 
-  // TV Seasons fetch & episode checklist
   document.getElementById("load-tv-seasons-btn")?.addEventListener("click", async (e) => {
     e.currentTarget.textContent = "Loading...";
     await window.ArchiveAPI.ensureTvSeasons(data.id);
@@ -955,7 +1058,7 @@ async function renderItem(category, itemSlug) {
   }));
 }
 
-// ---------------- Keyboard Shortcuts ----------------
+// ---------------- Keyboard Shortcuts & Resize ----------------
 
 function wireKeyboardShortcuts() {
   document.addEventListener("keydown", (e) => {
@@ -967,7 +1070,7 @@ function wireKeyboardShortcuts() {
     if (e.key !== "Backspace" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
 
     const segs = pathSegments();
-    if (segs.length !== 1) return; // Only navigate back from category archive pages (/library/:category)
+    if (segs.length !== 1) return;
 
     const target = e.target;
     const tag = target?.tagName?.toLowerCase() || "";
@@ -981,6 +1084,18 @@ function wireKeyboardShortcuts() {
 
     e.preventDefault();
     window.location.href = "/library";
+  });
+
+  window.addEventListener("resize", () => {
+    if (filterDrawerOpen) {
+      const drawer = document.getElementById("filter-drawer");
+      if (drawer && window.innerWidth >= 768) positionDesktopPopover(drawer);
+      else if (drawer) {
+        drawer.style.top = "";
+        drawer.style.right = "";
+        drawer.style.left = "";
+      }
+    }
   });
 }
 

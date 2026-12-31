@@ -354,6 +354,7 @@ window.addEventListener("DOMContentLoaded", async () => {
         img.src = user.photoURL;
         img.alt = user.displayName || email;
         img.referrerPolicy = "no-referrer";
+        img.loading = "lazy";
         img.className = "w-full h-full object-cover rounded-[13px]";
         img.onerror = () => { avatarEl.textContent = initial; };
         avatarEl.textContent = "";

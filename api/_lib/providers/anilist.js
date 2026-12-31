@@ -144,3 +144,97 @@ export async function details(mediaType, id) {
   if (!m) return { result: null };
   return { result: mapMedia(m, mediaType === "manga" ? "manga" : "anime") };
 }
+
+const BATCH_BY_MAL_QUERY = `
+  query ($ids: [Int], $type: MediaType) {
+    Page(page: 1, perPage: 50) {
+      media(idMal_in: $ids, type: $type) {
+        id
+        idMal
+        coverImage { extraLarge large }
+      }
+    }
+  }
+`;
+
+const BATCH_BY_ID_QUERY = `
+  query ($ids: [Int], $type: MediaType) {
+    Page(page: 1, perPage: 50) {
+      media(id_in: $ids, type: $type) {
+        id
+        idMal
+        coverImage { extraLarge large }
+      }
+    }
+  }
+`;
+
+const BATCH_SIZE = 50;
+const BATCH_PAUSE_MS = 350;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function uniquePositiveInts(list) {
+  const set = new Set();
+  for (const val of Array.isArray(list) ? list : []) {
+    const n = Number(val);
+    if (Number.isInteger(n) && n > 0) set.add(n);
+  }
+  return [...set];
+}
+
+// Batched AniList cover lookup: queries idMal_in first (chunks of 50),
+// then id_in for any remaining AniList IDs, pausing 350ms between requests.
+export async function batchLookupPosters({ malIds = [], anilistIds = [], mediaType = "anime" } = {}) {
+  const kind = mediaType === "manga" ? "MANGA" : "ANIME";
+  const byMal = new Map();
+  const byAnilist = new Map();
+
+  const cleanMal = uniquePositiveInts(malIds);
+  const cleanAl = uniquePositiveInts(anilistIds);
+
+  let reqCount = 0;
+
+  for (let i = 0; i < cleanMal.length; i += BATCH_SIZE) {
+    if (reqCount > 0) await sleep(BATCH_PAUSE_MS);
+    const chunk = cleanMal.slice(i, i + BATCH_SIZE);
+    reqCount += 1;
+    try {
+      const json = await anilistQuery(BATCH_BY_MAL_QUERY, { ids: chunk, type: kind });
+      const media = json?.data?.Page?.media || [];
+      for (const m of media) {
+        const poster = m?.coverImage?.extraLarge || m?.coverImage?.large || "";
+        if (!poster) continue;
+        if (m.idMal) byMal.set(String(m.idMal), { poster_url: poster, anilist_id: String(m.id), mal_id: String(m.idMal) });
+        if (m.id) byAnilist.set(String(m.id), { poster_url: poster, anilist_id: String(m.id), mal_id: m.idMal ? String(m.idMal) : "" });
+      }
+    } catch {
+      // Keep processing remaining chunks cleanly
+    }
+  }
+
+  const remainingAl = cleanAl.filter((id) => !byAnilist.has(String(id)));
+  for (let i = 0; i < remainingAl.length; i += BATCH_SIZE) {
+    if (reqCount > 0) await sleep(BATCH_PAUSE_MS);
+    const chunk = remainingAl.slice(i, i + BATCH_SIZE);
+    reqCount += 1;
+    try {
+      const json = await anilistQuery(BATCH_BY_ID_QUERY, { ids: chunk, type: kind });
+      const media = json?.data?.Page?.media || [];
+      for (const m of media) {
+        const poster = m?.coverImage?.extraLarge || m?.coverImage?.large || "";
+        if (!poster) continue;
+        if (m.id) byAnilist.set(String(m.id), { poster_url: poster, anilist_id: String(m.id), mal_id: m.idMal ? String(m.idMal) : "" });
+        if (m.idMal && !byMal.has(String(m.idMal))) {
+          byMal.set(String(m.idMal), { poster_url: poster, anilist_id: String(m.id), mal_id: String(m.idMal) });
+        }
+      }
+    } catch {
+      // Keep processing remaining chunks cleanly
+    }
+  }
+
+  return { byMal, byAnilist };
+}

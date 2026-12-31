@@ -33,16 +33,17 @@ window.ArchiveUI = (function () {
           <span class="header-cat-label">${esc(cat.label)}</span>
         </a>`
       : "";
+    const hasCustom = Boolean(activeFilterCount > 0);
     const filterBtnHTML = showFilter
-      ? `<button type="button" id="header-filter-btn" class="icon-btn ${activeFilterCount > 0 ? "filter-active" : ""}" aria-label="Filter" aria-expanded="false">
+      ? `<button type="button" id="header-filter-btn" class="icon-btn ${hasCustom ? "filter-active" : ""}" aria-label="Filter" aria-expanded="false">
           <span class="material-symbols-outlined">tune</span>
-          ${activeFilterCount > 0 ? `<span class="filter-count-badge">${activeFilterCount}</span>` : ""}
+          ${hasCustom ? `<span class="filter-dot" aria-hidden="true"></span>` : ""}
         </button>`
       : "";
 
     return `
     <header class="archive-header bg-surface-container-low sticky top-0 z-50">
-      <div class="max-w-7xl mx-auto header-inner">
+      <div class="max-w-[1480px] mx-auto header-inner">
         <div class="header-left">
           <a href="/" aria-label="Home" class="logo-btn">${FOLDER_LOGO_SVG}</a>
           ${catTitleHTML}
@@ -68,24 +69,23 @@ window.ArchiveUI = (function () {
     wireFilterButton();
   }
 
-  function setFilterButtonState(count = 0, isOpen = false) {
-    activeFilterCount = Math.max(0, Number(count) || 0);
+  function setFilterButtonState(countOrActive = 0, isOpen = false) {
+    const isActive = typeof countOrActive === "boolean" ? countOrActive : Number(countOrActive) > 0;
+    activeFilterCount = isActive ? 1 : 0;
     const btn = document.getElementById("header-filter-btn");
     if (!btn) return;
-    btn.classList.toggle("filter-active", activeFilterCount > 0 || isOpen);
+    btn.classList.toggle("filter-active", isActive || isOpen);
     btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
-    const existingBadge = btn.querySelector(".filter-count-badge");
-    if (activeFilterCount > 0) {
-      if (existingBadge) {
-        existingBadge.textContent = String(activeFilterCount);
-      } else {
-        const badge = document.createElement("span");
-        badge.className = "filter-count-badge";
-        badge.textContent = String(activeFilterCount);
-        btn.appendChild(badge);
+    const existingDot = btn.querySelector(".filter-dot");
+    if (isActive) {
+      if (!existingDot) {
+        const dot = document.createElement("span");
+        dot.className = "filter-dot";
+        dot.setAttribute("aria-hidden", "true");
+        btn.appendChild(dot);
       }
-    } else if (existingBadge) {
-      existingBadge.remove();
+    } else if (existingDot) {
+      existingDot.remove();
     }
   }
 
@@ -450,7 +450,11 @@ window.ArchiveUI = (function () {
           const img = document.createElement("img");
           img.src = state.poster_url;
           img.alt = "";
+          img.referrerPolicy = "no-referrer";
+          img.loading = "lazy";
+          img.dataset.posterTitle = state.title || "";
           img.className = "w-full aspect-video object-cover block";
+          window.ArchiveAPI?.attachPosterFallback?.(img);
           preview.appendChild(img);
           box.appendChild(preview);
         }

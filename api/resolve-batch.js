@@ -207,10 +207,72 @@ export default async function handler(req, res) {
   if (req.method === "OPTIONS") return res.status(204).end();
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
 
-  const incoming = Array.isArray(req.body?.items) ? req.body.items : [];
+  const body = req.body || {};
+  const incoming = Array.isArray(body.items) ? body.items : [];
+
+  // Dedicated batched AniList cover resolution (up to 50 IDs per GraphQL query)
+  if (body.mode === "anime_posters") {
+    const malIds = incoming.map((i) => i?.mal_id || i?.external_ids?.mal).filter(Boolean);
+    const anilistIds = incoming.map((i) => i?.anilist_id || i?.external_ids?.anilist).filter(Boolean);
+    const { byMal, byAnilist } = await anilist.batchLookupPosters({
+      malIds,
+      anilistIds,
+      mediaType: "anime",
+    });
+
+    const results = incoming.map((item) => {
+      const malKey = item?.mal_id || item?.external_ids?.mal ? String(item.mal_id || item.external_ids.mal) : "";
+      const alKey = item?.anilist_id || item?.external_ids?.anilist ? String(item.anilist_id || item.external_ids.anilist) : "";
+      const hit = (malKey && byMal.get(malKey)) || (alKey && byAnilist.get(alKey)) || null;
+      return hit
+        ? { id: item?.id || null, poster_url: hit.poster_url, anilist_id: hit.anilist_id, mal_id: hit.mal_id }
+        : { id: item?.id || null, poster_url: null };
+    });
+
+    return res.status(200).json({ ok: true, count: results.length, results });
+  }
+
   const batch = incoming.slice(0, MAX_BATCH);
 
-  const settled = await Promise.allSettled(batch.map((item) => resolveOne(item)));
+  // Pre-resolve anime entries in one batched AniList query to avoid per-item HTTP 429
+  const animeMalIds = [];
+  const animeAlIds = [];
+  for (const item of batch) {
+    if (normalizeMediaType(item?.media_type) === "anime") {
+      if (item?.external_ids?.mal) animeMalIds.push(item.external_ids.mal);
+      if (item?.external_ids?.anilist) animeAlIds.push(item.external_ids.anilist);
+    }
+  }
+  const animeBatchMap = (animeMalIds.length || animeAlIds.length)
+    ? await anilist.batchLookupPosters({ malIds: animeMalIds, anilistIds: animeAlIds, mediaType: "anime" })
+    : { byMal: new Map(), byAnilist: new Map() };
+
+  const settled = await Promise.allSettled(
+    batch.map(async (item) => {
+      const mediaType = normalizeMediaType(item?.media_type);
+      if (mediaType === "anime") {
+        const malKey = item?.external_ids?.mal ? String(item.external_ids.mal) : "";
+        const alKey = item?.external_ids?.anilist ? String(item.external_ids.anilist) : "";
+        const hit = (malKey && animeBatchMap.byMal.get(malKey)) || (alKey && animeBatchMap.byAnilist.get(alKey));
+        if (hit?.poster_url) {
+          return normalizeItem({
+            source: "anilist",
+            external_id: hit.anilist_id || alKey || malKey,
+            media_type: "anime",
+            title: item?.title || "",
+            year: parseYear(item?.year),
+            poster_url: hit.poster_url,
+            external_ids: {
+              ...(item?.external_ids || {}),
+              anilist: hit.anilist_id || undefined,
+              mal: hit.mal_id || undefined,
+            },
+          });
+        }
+      }
+      return resolveOne(item);
+    })
+  );
   const resolved = settled.map((s) => (s.status === "fulfilled" ? s.value : null));
 
   return res.status(200).json({ ok: true, count: resolved.length, resolved });

@@ -80,6 +80,50 @@ window.ArchiveAPI = (function () {
     return Number.isFinite(n) ? Math.max(0, Math.round(n)) : null;
   }
 
+  function normalizePosterUrl(rawPoster) {
+    if (!rawPoster || typeof rawPoster !== "string") return "";
+    const clean = rawPoster.trim();
+    if (!clean) return "";
+    if (/^blob:/i.test(clean) || /^data:/i.test(clean)) return clean;
+    if (/^https?:\/\//i.test(clean)) {
+      return /^http:\/\/localhost/i.test(clean) ? clean : clean.replace(/^http:\/\//i, "https://");
+    }
+    const stripped = clean.replace(/^\/+/, "").replace(/\.(jpg|jpeg|webp|png)$/i, "").replace(/_(m|ca|w)$/i, "");
+    if (/^[a-z0-9/_-]+$/i.test(stripped) && stripped.length >= 4) {
+      return `https://simkl.in/posters/${stripped}_m.jpg`;
+    }
+    return clean;
+  }
+
+  function parseTimestampMs(raw) {
+    if (!raw) return 0;
+    const str = String(raw).trim();
+    if (!str) return 0;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+      const ms = Date.parse(`${str}T12:00:00Z`);
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    const ms = Date.parse(str);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function experienceTimestampMs(item) {
+    if (!item) return 0;
+    let watchedMs = parseTimestampMs(item.last_watched_at);
+    if (Array.isArray(item.watched_dates)) {
+      for (const d of item.watched_dates) {
+        const ms = parseTimestampMs(d);
+        if (ms > watchedMs) watchedMs = ms;
+      }
+    }
+    if (watchedMs > 0) return watchedMs;
+    const completedMs = parseTimestampMs(item.completed_at);
+    if (completedMs > 0) return completedMs;
+    const updatedMs = parseTimestampMs(item.updated_at);
+    if (updatedMs > 0) return updatedMs;
+    return parseTimestampMs(item.added_at || item.created_at);
+  }
+
   function normalizeSeasonArray(seasons) {
     if (!Array.isArray(seasons)) return [];
     return seasons.map((s) => ({
@@ -154,7 +198,7 @@ window.ArchiveAPI = (function () {
       overview: overview ? String(overview) : "",
       genres,
       creators,
-      poster_url: raw.poster_url || "",
+      poster_url: normalizePosterUrl(raw.poster_url || ""),
       poster_drive_id: raw.poster_drive_id || null,
       poster_custom: Boolean(raw.poster_custom),
       external_ids: externalIds,
@@ -404,13 +448,14 @@ window.ArchiveAPI = (function () {
     if (item.poster_drive_id && objectUrlCache.has(item.poster_drive_id)) {
       return objectUrlCache.get(item.poster_drive_id);
     }
-    return item.poster_url || "";
+    return normalizePosterUrl(item.poster_url || "");
   }
 
   async function resolvePosterUrl(item) {
     if (!item) return "";
     const driveId = item.poster_drive_id;
-    if (!driveId) return item.poster_url || "";
+    const fallback = normalizePosterUrl(item.poster_url || "");
+    if (!driveId) return fallback;
     if (objectUrlCache.has(driveId)) return objectUrlCache.get(driveId);
 
     if (window.ArchiveDrive) {
@@ -433,19 +478,69 @@ window.ArchiveAPI = (function () {
         if (err?.code === "NEEDS_REAUTH") setSyncState("needs_reauth", "");
       }
     }
-    return item.poster_url || "";
+    return fallback;
+  }
+
+  function renderMonochromePlaceholder(img) {
+    const parent = img.parentElement;
+    if (!parent) return;
+    const title = img.dataset.posterTitle || img.getAttribute("aria-label") || "";
+    const isBento = Boolean(img.closest(".bento-tile"));
+    img.remove();
+    if (isBento) {
+      const icon = document.createElement("span");
+      icon.className = "material-symbols-outlined text-3xl text-surface-variant";
+      icon.textContent = "image";
+      parent.appendChild(icon);
+      return;
+    }
+    const box = document.createElement("div");
+    box.className = "poster-placeholder";
+    const span = document.createElement("span");
+    span.textContent = title || "UNTITLED";
+    box.appendChild(span);
+    parent.appendChild(box);
+  }
+
+  function attachPosterFallback(img) {
+    if (!img || img.dataset.fallbackWired === "1") return;
+    img.dataset.fallbackWired = "1";
+    img.setAttribute("referrerpolicy", "no-referrer");
+    if (!img.getAttribute("loading")) img.setAttribute("loading", "lazy");
+
+    img.addEventListener("error", () => {
+      const current = img.currentSrc || img.getAttribute("src") || "";
+      if (!img.dataset.simklRetried && /simkl\.in\/posters\/.+_m\.jpg(\?.*)?$/i.test(current)) {
+        img.dataset.simklRetried = "1";
+        img.src = current.replace(/_m\.jpg(\?.*)?$/i, "_ca.jpg$1");
+        return;
+      }
+      const fallbackUrl = normalizePosterUrl(img.dataset.posterFallback || "");
+      if (fallbackUrl && fallbackUrl !== current && !img.dataset.fallbackTried) {
+        img.dataset.fallbackTried = "1";
+        img.src = fallbackUrl;
+        return;
+      }
+      renderMonochromePlaceholder(img);
+    });
   }
 
   function hydratePostersIn(rootEl = document) {
-    const imgs = rootEl.querySelectorAll("img[data-poster-drive-id]");
+    const imgs = rootEl.querySelectorAll("img[data-poster-drive-id], img[data-poster-fallback]");
     imgs.forEach(async (img) => {
+      attachPosterFallback(img);
       const driveId = img.dataset.posterDriveId;
-      if (!driveId) return;
+      if (!driveId) {
+        const rawSrc = img.getAttribute("src") || img.dataset.posterFallback || "";
+        const norm = normalizePosterUrl(rawSrc);
+        if (norm && norm !== img.getAttribute("src")) img.src = norm;
+        return;
+      }
       if (objectUrlCache.has(driveId)) {
         img.src = objectUrlCache.get(driveId);
         return;
       }
-      const fallback = img.dataset.posterFallback || "";
+      const fallback = normalizePosterUrl(img.dataset.posterFallback || "");
       const resolved = await resolvePosterUrl({ poster_drive_id: driveId, poster_url: fallback });
       if (resolved && img.isConnected) img.src = resolved;
     });
@@ -849,8 +944,13 @@ window.ArchiveAPI = (function () {
 
   async function fetchChronological(limit = 40) {
     const all = await readAllItems();
-    return all
-      .sort((a, b) => new Date(b.added_at || b.created_at || 0) - new Date(a.added_at || a.created_at || 0))
+    const experienced = all.filter((item) => {
+      const st = normalizeStatus(item.status);
+      return st === "past" || st === "present";
+    });
+    const pool = experienced.length ? experienced : all.slice();
+    return pool
+      .sort((a, b) => experienceTimestampMs(b) - experienceTimestampMs(a))
       .slice(0, limit);
   }
 
@@ -1483,6 +1583,100 @@ window.ArchiveAPI = (function () {
     return { ok: true, counts: { items: items.length, lists: lists.length, history: history.length } };
   }
 
+  let animeRepairDone = false;
+  let animeRepairPromise = null;
+
+  async function repairAnimePosters({ force = false } = {}) {
+    if (animeRepairPromise) return animeRepairPromise;
+    if (animeRepairDone && !force) return { ok: true, repaired: 0 };
+
+    animeRepairPromise = (async () => {
+      try {
+        const all = await readAllItems();
+        const animeItems = all.filter((i) => i.category === "anime" || i.media_type === "anime");
+        if (!animeItems.length) {
+          animeRepairDone = true;
+          return { ok: true, repaired: 0 };
+        }
+
+        const updatesById = new Map();
+        const toQuery = [];
+
+        for (const item of animeItems) {
+          if (item.poster_custom) continue;
+          const rawPoster = String(item.poster_url || "").trim();
+          const normPoster = normalizePosterUrl(rawPoster);
+          const needsFormatFix = Boolean(rawPoster && normPoster && normPoster !== rawPoster);
+          const missingPoster = !normPoster;
+          const isSimklFallback = /simkl\.in\/posters\//i.test(normPoster);
+
+          if (needsFormatFix) {
+            updatesById.set(item.id, {
+              ...item,
+              poster_url: normPoster,
+              updated_at: new Date().toISOString(),
+            });
+          }
+
+          if (missingPoster || isSimklFallback) {
+            const malId = item.external_ids?.mal || "";
+            const anilistId = item.external_ids?.anilist || (item.source === "anilist" ? item.external_id : "");
+            if (malId || anilistId) {
+              toQuery.push({ id: item.id, mal_id: malId, anilist_id: anilistId });
+            }
+          }
+        }
+
+        if (toQuery.length && cfg?.RESOLVE_BATCH_ENDPOINT) {
+          try {
+            const res = await fetch(cfg.RESOLVE_BATCH_ENDPOINT, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ mode: "anime_posters", items: toQuery }),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              const hits = Array.isArray(data?.results) ? data.results : [];
+              const itemById = new Map(animeItems.map((i) => [i.id, i]));
+              for (const hit of hits) {
+                if (!hit?.id || !hit?.poster_url) continue;
+                const base = updatesById.get(hit.id) || itemById.get(hit.id);
+                if (!base || base.poster_custom) continue;
+                const nextExt = { ...(base.external_ids || {}) };
+                if (hit.anilist_id && !nextExt.anilist) nextExt.anilist = String(hit.anilist_id);
+                if (hit.mal_id && !nextExt.mal) nextExt.mal = String(hit.mal_id);
+                updatesById.set(hit.id, normalizeItem({
+                  ...base,
+                  poster_url: hit.poster_url,
+                  external_ids: nextExt,
+                  updated_at: new Date().toISOString(),
+                }));
+              }
+            }
+          } catch {
+            // Leave local normalized fallbacks intact when offline
+          }
+        }
+
+        const updatedList = [...updatesById.values()];
+        if (updatedList.length) {
+          await storePutMany(STORE_ITEMS, LS_ITEMS_KEY, updatedList);
+          schedulePush();
+          try {
+            window.dispatchEvent(new CustomEvent("archive:data-synced"));
+          } catch {}
+        }
+
+        animeRepairDone = true;
+        return { ok: true, repaired: updatedList.length };
+      } finally {
+        animeRepairPromise = null;
+      }
+    })();
+
+    return animeRepairPromise;
+  }
+
   return {
     // CRUD
     fetchCounts,
@@ -1504,13 +1698,18 @@ window.ArchiveAPI = (function () {
     fetchMetadata,
     fetchMetadataDetails,
     fetchSeasonEpisodes,
-    // Posters
+    // Posters & sorting helpers
     uploadPoster,
     uploadCustomPoster,
     resolvePosterUrl,
     getPosterObjectUrlSync,
+    normalizePosterUrl,
+    attachPosterFallback,
     hydratePostersIn,
     archiveRemotePoster,
+    repairAnimePosters,
+    parseTimestampMs,
+    experienceTimestampMs,
     // TV tracking
     ensureTvSeasons,
     loadSeasonEpisodes,

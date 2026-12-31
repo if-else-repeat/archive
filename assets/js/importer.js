@@ -117,11 +117,15 @@ window.ArchiveImporter = (function () {
           repeats: incoming.repeats !== undefined ? incoming.repeats : existing.repeats,
           started_at: incoming.started_at || existing.started_at,
           completed_at: incoming.completed_at || existing.completed_at,
+          last_watched_at: incoming.last_watched_at || existing.last_watched_at || null,
+          watched_dates: [...new Set([...(existing.watched_dates || []), ...(incoming.watched_dates || [])])].sort(),
           notes: incoming.notes || existing.notes,
           overview: existing.overview || incoming.overview || "",
           genres: existing.genres?.length ? existing.genres : (incoming.genres || []),
           creators: existing.creators?.length ? existing.creators : (incoming.creators || []),
-          poster_url: existing.poster_url || incoming.poster_url || "",
+          poster_url: window.ArchiveAPI?.normalizePosterUrl
+            ? (window.ArchiveAPI.normalizePosterUrl(existing.poster_url) || window.ArchiveAPI.normalizePosterUrl(incoming.poster_url) || "")
+            : (existing.poster_url || incoming.poster_url || ""),
           // Always preserve custom uploaded Drive poster
           poster_drive_id: existing.poster_drive_id,
           poster_custom: existing.poster_custom,
@@ -173,6 +177,19 @@ window.ArchiveImporter = (function () {
       next.completed_at = incoming.completed_at;
       changed = true;
     }
+    if (incoming.last_watched_at) {
+      const prevMs = existing.last_watched_at ? Date.parse(existing.last_watched_at) : 0;
+      const incMs = Date.parse(incoming.last_watched_at);
+      if (Number.isFinite(incMs) && incMs > (Number.isFinite(prevMs) ? prevMs : 0)) {
+        next.last_watched_at = incoming.last_watched_at;
+        changed = true;
+      }
+    }
+    const mergedDates = [...new Set([...(existing.watched_dates || []), ...(incoming.watched_dates || [])])].sort();
+    if (mergedDates.length > (existing.watched_dates || []).length) {
+      next.watched_dates = mergedDates;
+      changed = true;
+    }
     if ((incoming.repeats || 0) > (existing.repeats || 0)) {
       next.repeats = incoming.repeats;
       changed = true;
@@ -193,8 +210,13 @@ window.ArchiveImporter = (function () {
       next.total_units = incoming.total_units;
       changed = true;
     }
-    if (!existing.poster_url && !existing.poster_custom && incoming.poster_url) {
-      next.poster_url = incoming.poster_url;
+    const normExPoster = window.ArchiveAPI?.normalizePosterUrl ? window.ArchiveAPI.normalizePosterUrl(existing.poster_url) : (existing.poster_url || "");
+    const normInPoster = window.ArchiveAPI?.normalizePosterUrl ? window.ArchiveAPI.normalizePosterUrl(incoming.poster_url) : (incoming.poster_url || "");
+    if (!existing.poster_custom && normInPoster && (!normExPoster || (/simkl\.in\/posters\//i.test(normExPoster) && /anilist\.co/i.test(normInPoster)))) {
+      next.poster_url = normInPoster;
+      changed = true;
+    } else if (!existing.poster_custom && existing.poster_url && normExPoster !== existing.poster_url) {
+      next.poster_url = normExPoster;
       changed = true;
     }
 
@@ -390,6 +412,7 @@ window.ArchiveImporter = (function () {
 
     if (importRes.ok) {
       window.ArchiveAPI.setIntegration("simkl", { last_sync_at: data.synced_at || new Date().toISOString() });
+      window.ArchiveAPI?.repairAnimePosters?.().catch(() => {});
     }
     return importRes;
   }

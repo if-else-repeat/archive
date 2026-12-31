@@ -40,7 +40,10 @@ function bentoTileHTML(item) {
   const color = window.ArchiveConfigHelpers.groupColor(cat ? cat.group : "watch");
   const aspect = detectAspect(item);
   const posterSrc = window.ArchiveAPI.getPosterObjectUrlSync(item);
-  const hasImage = Boolean(posterSrc || item.poster_drive_id);
+  const fallbackUrl = window.ArchiveAPI.normalizePosterUrl
+    ? window.ArchiveAPI.normalizePosterUrl(item.poster_url || "")
+    : (item.poster_url || "");
+  const hasImage = Boolean(posterSrc || item.poster_drive_id || fallbackUrl);
 
   return `
   <button
@@ -49,7 +52,7 @@ function bentoTileHTML(item) {
     data-item-id="${ArchiveUI.esc(item.id)}"
     aria-label="${ArchiveUI.esc(item.title || "Open item")}"
   >${hasImage
-    ? `<img src="${ArchiveUI.esc(posterSrc)}" data-poster-drive-id="${ArchiveUI.esc(item.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(item.poster_url || "")}" loading="lazy" decoding="async" alt=""/>`
+    ? `<img src="${ArchiveUI.esc(posterSrc || fallbackUrl)}" data-poster-drive-id="${ArchiveUI.esc(item.poster_drive_id || "")}" data-poster-fallback="${ArchiveUI.esc(fallbackUrl)}" data-poster-title="${ArchiveUI.esc(item.title || "")}" referrerpolicy="no-referrer" loading="lazy" decoding="async" alt=""/>`
     : `<span class="material-symbols-outlined text-3xl" style="color:${color}">${cat ? cat.icon : "bookmark"}</span>`
   }</button>`;
 }
