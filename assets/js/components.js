@@ -355,15 +355,35 @@ window.ArchiveUI = (function () {
       <div class="bottom-sheet-body">
         <div id="thought-sheet-extra" class="mb-2.5 hidden"></div>
         <textarea id="thought-sheet-input" rows="3" class="edit-field-input" placeholder="Write your thoughts..."></textarea>
+        <div id="thought-sheet-files" class="thought-pending-files hidden"></div>
+        <input id="thought-sheet-file-input" type="file" multiple accept="*/*" class="hidden"/>
       </div>
       <div class="bottom-sheet-foot">
-        <button id="thought-sheet-clear" type="button" class="edit-cancel-btn">Clear</button>
+        <div class="flex items-center gap-2">
+          <button id="thought-sheet-attach" type="button" class="thought-attach-btn hidden" aria-label="Attach files" title="Attach files">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          </button>
+          <button id="thought-sheet-clear" type="button" class="edit-cancel-btn">Clear</button>
+        </div>
         <div class="flex items-center gap-2">
           <button id="thought-sheet-cancel" type="button" class="edit-cancel-btn">Close</button>
           <button id="thought-sheet-save" type="button" class="edit-save-btn">Save</button>
         </div>
       </div>
-    </aside>`;
+    </aside>
+
+    <div id="archive-lightbox" class="archive-lightbox hidden" role="dialog" aria-modal="true" aria-label="Image preview" aria-hidden="true">
+      <div class="archive-lightbox-bar">
+        <span id="archive-lightbox-name" class="archive-lightbox-name"></span>
+        <div class="flex items-center gap-2 shrink-0">
+          <a id="archive-lightbox-download" class="brut-btn-sm" download="">Download</a>
+          <button id="archive-lightbox-close" type="button" class="brut-btn-sm primary" aria-label="Close">Close</button>
+        </div>
+      </div>
+      <div class="archive-lightbox-stage">
+        <img id="archive-lightbox-img" alt=""/>
+      </div>
+    </div>`;
   }
 
   function listCheckboxesHTML() {
@@ -1326,11 +1346,91 @@ window.ArchiveUI = (function () {
   }
 
   // ---------------- reusable bottom hide-up Thoughtbox popup ----------------
-  function openThoughtSheet({ title = "Thought", subtitle = "", value = "", placeholder = "Write your thoughts...", extraHTML = "", showClear = true, onSave, onClear } = {}) {
+  let pendingThoughtFiles = [];
+  let pendingThoughtPreviewUrls = [];
+  let thoughtSheetAllowsAttach = false;
+
+  function clearPendingThoughtFiles() {
+    for (const url of pendingThoughtPreviewUrls) {
+      try { URL.revokeObjectURL(url); } catch {}
+    }
+    pendingThoughtPreviewUrls = [];
+    pendingThoughtFiles = [];
+    const listEl = document.getElementById("thought-sheet-files");
+    if (listEl) {
+      listEl.innerHTML = "";
+      listEl.classList.add("hidden");
+    }
+  }
+
+  function renderPendingThoughtFiles() {
+    const listEl = document.getElementById("thought-sheet-files");
+    if (!listEl) return;
+    for (const url of pendingThoughtPreviewUrls) {
+      try { URL.revokeObjectURL(url); } catch {}
+    }
+    pendingThoughtPreviewUrls = [];
+    if (!pendingThoughtFiles.length) {
+      listEl.innerHTML = "";
+      listEl.classList.add("hidden");
+      return;
+    }
+    listEl.classList.remove("hidden");
+    listEl.innerHTML = pendingThoughtFiles.map((file, idx) => {
+      const isImg = Boolean(file.type && file.type.startsWith("image/"));
+      const sizeStr = window.ArchiveVault?.formatFileSize ? window.ArchiveVault.formatFileSize(file.size) : `${file.size} B`;
+      const badge = window.ArchiveVault?.fileTypeBadge ? window.ArchiveVault.fileTypeBadge(file.type, file.name) : "FILE";
+      if (isImg) {
+        const previewUrl = URL.createObjectURL(file);
+        pendingThoughtPreviewUrls.push(previewUrl);
+        return `
+          <div class="thought-pending-chip">
+            <img src="${previewUrl}" class="thought-pending-thumb" alt=""/>
+            <div class="min-w-0 flex-1">
+              <div class="thought-pending-name">${esc(file.name)}</div>
+              <div class="thought-pending-meta">${esc(sizeStr)}</div>
+            </div>
+            <button type="button" class="thought-pending-remove js-remove-pending" data-idx="${idx}" aria-label="Remove file">×</button>
+          </div>`;
+      }
+      return `
+        <div class="thought-pending-chip">
+          <span class="thought-file-badge">${esc(badge)}</span>
+          <div class="min-w-0 flex-1">
+            <div class="thought-pending-name">${esc(file.name)}</div>
+            <div class="thought-pending-meta">${esc(sizeStr)}</div>
+          </div>
+          <button type="button" class="thought-pending-remove js-remove-pending" data-idx="${idx}" aria-label="Remove file">×</button>
+        </div>`;
+    }).join("");
+
+    listEl.querySelectorAll(".js-remove-pending").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.idx);
+        if (Number.isFinite(idx)) {
+          pendingThoughtFiles.splice(idx, 1);
+          renderPendingThoughtFiles();
+        }
+      });
+    });
+  }
+
+  function addPendingThoughtFiles(fileList) {
+    if (!thoughtSheetAllowsAttach || !fileList || !fileList.length) return;
+    for (const f of fileList) {
+      if (f) pendingThoughtFiles.push(f);
+    }
+    renderPendingThoughtFiles();
+  }
+
+  function openThoughtSheet({ title = "Thought", subtitle = "", value = "", placeholder = "Write your thoughts...", extraHTML = "", showClear = true, showAttach = false, onSave, onClear } = {}) {
     closeEditSheet();
     const sheet = document.getElementById("thought-sheet");
     const backdrop = document.getElementById("thought-sheet-backdrop");
     if (!sheet || !backdrop) return;
+
+    clearPendingThoughtFiles();
+    thoughtSheetAllowsAttach = Boolean(showAttach);
 
     document.getElementById("thought-sheet-title").textContent = title;
     const subEl = document.getElementById("thought-sheet-subtitle");
@@ -1350,6 +1450,8 @@ window.ArchiveUI = (function () {
     }
     const clearBtn = document.getElementById("thought-sheet-clear");
     if (clearBtn) clearBtn.classList.toggle("hidden", !showClear);
+    const attachBtn = document.getElementById("thought-sheet-attach");
+    if (attachBtn) attachBtn.classList.toggle("hidden", !thoughtSheetAllowsAttach);
 
     const input = document.getElementById("thought-sheet-input");
     input.value = value || "";
@@ -1377,13 +1479,61 @@ window.ArchiveUI = (function () {
       backdrop.classList.remove("open");
       backdrop.setAttribute("aria-hidden", "true");
     }
+    clearPendingThoughtFiles();
+    thoughtSheetAllowsAttach = false;
     activeThoughtHandlers = null;
+  }
+
+  function openLightbox({ url = "", name = "image" } = {}) {
+    const box = document.getElementById("archive-lightbox");
+    const img = document.getElementById("archive-lightbox-img");
+    const nameEl = document.getElementById("archive-lightbox-name");
+    const dlEl = document.getElementById("archive-lightbox-download");
+    if (!box || !img || !url) return;
+    img.src = url;
+    img.alt = name || "";
+    if (nameEl) nameEl.textContent = name || "";
+    if (dlEl) {
+      dlEl.href = url;
+      dlEl.download = name || "image";
+    }
+    box.classList.remove("hidden");
+    box.setAttribute("aria-hidden", "false");
+  }
+
+  function closeLightbox() {
+    const box = document.getElementById("archive-lightbox");
+    const img = document.getElementById("archive-lightbox-img");
+    if (!box) return;
+    box.classList.add("hidden");
+    box.setAttribute("aria-hidden", "true");
+    if (img) img.removeAttribute("src");
   }
 
   function wireThoughtSheet() {
     document.getElementById("thought-sheet-backdrop")?.addEventListener("click", closeThoughtSheet);
     document.getElementById("thought-sheet-close")?.addEventListener("click", closeThoughtSheet);
     document.getElementById("thought-sheet-cancel")?.addEventListener("click", closeThoughtSheet);
+
+    const fileInput = document.getElementById("thought-sheet-file-input");
+    document.getElementById("thought-sheet-attach")?.addEventListener("click", () => {
+      fileInput?.click();
+    });
+    fileInput?.addEventListener("change", (e) => {
+      const files = [...(e.target.files || [])];
+      addPendingThoughtFiles(files);
+      e.target.value = "";
+    });
+
+    const sheet = document.getElementById("thought-sheet");
+    sheet?.addEventListener("paste", (e) => {
+      if (!thoughtSheetAllowsAttach) return;
+      const imgs = window.ArchiveVault?.extractPastedImages ? window.ArchiveVault.extractPastedImages(e) : [];
+      if (imgs.length) {
+        e.preventDefault();
+        addPendingThoughtFiles(imgs);
+      }
+    });
 
     document.getElementById("thought-sheet-clear")?.addEventListener("click", async () => {
       const handler = activeThoughtHandlers?.onClear;
@@ -1394,9 +1544,24 @@ window.ArchiveUI = (function () {
     document.getElementById("thought-sheet-save")?.addEventListener("click", async () => {
       const input = document.getElementById("thought-sheet-input");
       const val = input ? input.value.trim() : "";
+      const filesToSave = pendingThoughtFiles.slice();
       const handler = activeThoughtHandlers?.onSave;
-      if (handler) await handler(val);
+      if (handler) await handler(val, filesToSave);
       closeThoughtSheet();
+    });
+
+    // Lightbox events
+    document.getElementById("archive-lightbox-close")?.addEventListener("click", closeLightbox);
+    document.getElementById("archive-lightbox")?.addEventListener("click", (e) => {
+      if (e.target.id === "archive-lightbox" || e.target.classList.contains("archive-lightbox-stage")) {
+        closeLightbox();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        const box = document.getElementById("archive-lightbox");
+        if (box && !box.classList.contains("hidden")) closeLightbox();
+      }
     });
   }
 
@@ -1535,25 +1700,27 @@ window.ArchiveUI = (function () {
   }
   function wireAddLogButton(itemId, logConfig) {
     const btn = document.getElementById("js-open-log");
-    if (!btn || !logConfig) return;
+    if (!btn) return;
+    const cfg = logConfig || {};
     btn.addEventListener("click", () => {
-      const extraHTML = logConfig.perEpisode
+      const extraHTML = cfg.perEpisode
         ? `<input id="thought-log-episode" type="number" min="1" class="edit-field-input" placeholder="Episode # (optional)"/>`
-        : logConfig.perPage
+        : cfg.perPage
         ? `<input id="thought-log-page" type="number" min="1" class="edit-field-input" placeholder="Page # (optional)"/>`
         : "";
       openThoughtSheet({
         title: "Log Thought",
         subtitle: "",
         value: "",
-        placeholder: "Write it down...",
+        placeholder: "Write a thought or drop a file...",
         extraHTML,
         showClear: false,
-        onSave: async (note) => {
-          if (!note) return;
+        showAttach: true,
+        onSave: async (note, files = []) => {
+          if (!note && (!files || !files.length)) return;
           const episode_no = document.getElementById("thought-log-episode")?.value || null;
           const page_no = document.getElementById("thought-log-page")?.value || null;
-          await window.ArchiveAPI.addLog(itemId, note, { episode_no, page_no });
+          await window.ArchiveAPI.addThought(itemId, { text: note, files, episode_no, page_no });
           if (window.onArchiveLogAdded) window.onArchiveLogAdded();
         },
       });
@@ -1622,6 +1789,7 @@ window.ArchiveUI = (function () {
     addButtonHTML, wireAddButtons, openAddModal,
     editButtonHTML, edgeEditTabHTML, wireEditButton, openEditModal, openEditSheet, closeEditSheet,
     openThoughtSheet, closeThoughtSheet,
+    openLightbox, closeLightbox,
     buildExternalLinks,
     autoResizeTextarea, autoResizeTextareas,
     posterEditButtonHTML, wirePosterEdit,

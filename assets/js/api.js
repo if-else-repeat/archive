@@ -1,8 +1,8 @@
 // ============================================================
 // ARCHIVE — data layer & local-first Google Drive sync engine.
 // Every page goes through window.ArchiveAPI only.
-// Primary local cache: IndexedDB (archive_local_db v2)
-// Remote vault: Google Drive Archive_Data/database.json + posters/
+// Primary local cache: IndexedDB (archive_local_db v3)
+// Remote vault: Google Drive Archive/database.json + <Category>/<Title (Year)>/
 // ============================================================
 
 window.ArchiveAPI = (function () {
@@ -11,12 +11,14 @@ window.ArchiveAPI = (function () {
   const { slugify, normalizeStatus, categoryFor, categoryForMediaType } = window.ArchiveConfigHelpers;
 
   const DB_NAME = "archive_local_db";
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
   const STORE_ITEMS = "items";
   const STORE_LOGS = "item_logs";
   const STORE_LISTS = "lists";
   const STORE_HISTORY = "history";
   const STORE_POSTERS = "posters_cache";
+  const STORE_FILE_BLOBS = "file_blobs";
+  const STORE_VAULT_QUEUE = "vault_queue";
 
   const LS_ITEMS_KEY = "archive_local_items_v1";
   const LS_LOGS_KEY = "archive_local_logs_v1";
@@ -27,6 +29,7 @@ window.ArchiveAPI = (function () {
   const LS_LAST_SYNC_KEY = "archive_drive_last_sync_v1";
   const LS_DELETED_ITEMS_KEY = "archive_deleted_items_v1";
   const LS_DELETED_LISTS_KEY = "archive_deleted_lists_v1";
+  const LS_DELETED_LOGS_KEY = "archive_deleted_logs_v1";
   const LS_INTEGRATIONS_KEY = "archive_local_integrations_v1";
 
   const PUSH_DEBOUNCE_MS = 1500;
@@ -587,13 +590,21 @@ window.ArchiveAPI = (function () {
       added_at: createdAt,
       created_at: createdAt,
       updated_at: updatedAt,
+      drive: raw.drive && typeof raw.drive === "object" ? {
+        folder_id: raw.drive.folder_id || null,
+        folder_name: raw.drive.folder_name || null,
+        metadata_file_id: raw.drive.metadata_file_id || null,
+        poster_file_id: raw.drive.poster_file_id || null,
+        archived_at: raw.drive.archived_at || null,
+      } : null,
     };
   }
 
-  // ---------------- IndexedDB v2 with localStorage fallback ----------------
+  // ---------------- IndexedDB v3 with localStorage fallback ----------------
   let dbPromise = null;
 
   function openDb() {
+    if (window.ArchiveDrive?.openDb) return window.ArchiveDrive.openDb();
     if (typeof indexedDB === "undefined") return Promise.resolve(null);
     if (dbPromise) return dbPromise;
     dbPromise = new Promise((resolve) => {
@@ -606,6 +617,8 @@ window.ArchiveAPI = (function () {
           if (!db.objectStoreNames.contains(STORE_LISTS)) db.createObjectStore(STORE_LISTS, { keyPath: "id" });
           if (!db.objectStoreNames.contains(STORE_HISTORY)) db.createObjectStore(STORE_HISTORY, { keyPath: "id" });
           if (!db.objectStoreNames.contains(STORE_POSTERS)) db.createObjectStore(STORE_POSTERS, { keyPath: "fileId" });
+          if (!db.objectStoreNames.contains(STORE_FILE_BLOBS)) db.createObjectStore(STORE_FILE_BLOBS, { keyPath: "id" });
+          if (!db.objectStoreNames.contains(STORE_VAULT_QUEUE)) db.createObjectStore(STORE_VAULT_QUEUE, { keyPath: "id" });
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => resolve(null);
@@ -1138,16 +1151,92 @@ window.ArchiveAPI = (function () {
     return { merged, localNewer };
   }
 
+  function mergeLogs(localArr, remoteArr, deletedMap = {}) {
+    const map = new Map();
+    const normLog = (l) => {
+      if (!l?.id) return null;
+      const text = l.text !== undefined ? String(l.text) : String(l.note || "");
+      const atts = Array.isArray(l.attachments)
+        ? l.attachments.map((a) => ({
+            id: a.id,
+            name: a.name || "file",
+            mime: a.mime || "application/octet-stream",
+            size: Number(a.size || 0),
+            drive_file_id: a.drive_file_id || null,
+            sync_state: a.drive_file_id ? "synced" : (a.sync_state || "pending"),
+          }))
+        : [];
+      return {
+        ...l,
+        text,
+        note: text,
+        attachments: atts,
+      };
+    };
+
+    const mergeAttachments = (localAtts = [], remoteAtts = []) => {
+      const attMap = new Map();
+      for (const a of remoteAtts) {
+        if (a?.id) attMap.set(a.id, a);
+      }
+      for (const a of localAtts) {
+        if (!a?.id) continue;
+        const prev = attMap.get(a.id);
+        if (!prev) {
+          attMap.set(a.id, a);
+        } else {
+          attMap.set(a.id, {
+            ...prev,
+            ...a,
+            drive_file_id: a.drive_file_id || prev.drive_file_id || null,
+            sync_state: (a.drive_file_id || prev.drive_file_id) ? "synced" : (a.sync_state || prev.sync_state || "pending"),
+          });
+        }
+      }
+      return [...attMap.values()];
+    };
+
+    for (const r of remoteArr || []) {
+      if (!r?.id || deletedMap[r.id]) continue;
+      map.set(r.id, normLog(r));
+    }
+    let localNewer = false;
+    for (const l of localArr || []) {
+      if (!l?.id || deletedMap[l.id]) continue;
+      const nl = normLog(l);
+      const ex = map.get(nl.id);
+      if (!ex) {
+        map.set(nl.id, nl);
+        localNewer = true;
+      } else {
+        const lt = new Date(nl.updated_at || nl.created_at || 0).getTime();
+        const rt = new Date(ex.updated_at || ex.created_at || 0).getTime();
+        const mergedAtts = mergeAttachments(nl.attachments, ex.attachments);
+        if (lt > rt || mergedAtts.length !== ex.attachments.length || mergedAtts.some((a, i) => a.drive_file_id !== ex.attachments[i]?.drive_file_id)) {
+          map.set(nl.id, { ...(lt >= rt ? nl : ex), attachments: mergedAtts });
+          localNewer = true;
+        }
+      }
+    }
+    return {
+      merged: [...map.values()].sort((a, b) => new Date(b.created_at || b.log_date || 0) - new Date(a.created_at || a.log_date || 0)),
+      localNewer,
+    };
+  }
+
   async function buildDatabaseObject() {
-    const [items, lists, history] = await Promise.all([
+    const [items, logs, lists, history] = await Promise.all([
       readAllItems(),
+      readAllLogs(),
       readAllLists(),
       readAllHistory(),
     ]);
     return {
       version: 1,
       updated_at: new Date().toISOString(),
+      vault: window.ArchiveDrive?.getVaultPointers?.() || { root_folder_id: null, category_folders: {} },
       items,
+      logs,
       lists,
       history,
       integrations: getIntegrations(),
@@ -1212,8 +1301,9 @@ window.ArchiveAPI = (function () {
       setSyncState("syncing", "");
       try {
         const remote = await window.ArchiveDrive.pullDatabase();
-        const [localItems, localLists, localHistory] = await Promise.all([
+        const [localItems, localLogs, localLists, localHistory] = await Promise.all([
           storeGetAll(STORE_ITEMS, LS_ITEMS_KEY),
+          storeGetAll(STORE_LOGS, LS_LOGS_KEY),
           storeGetAll(STORE_LISTS, LS_LISTS_KEY),
           storeGetAll(STORE_HISTORY, LS_HISTORY_KEY),
         ]);
@@ -1224,7 +1314,9 @@ window.ArchiveAPI = (function () {
           const db = {
             version: 1,
             updated_at: new Date().toISOString(),
+            vault: window.ArchiveDrive?.getVaultPointers?.() || { root_folder_id: null, category_folders: {} },
             items: localItems.map(normalizeItem),
+            logs: localLogs,
             lists: localLists,
             history: localHistory,
             integrations: localIntegrations,
@@ -1234,27 +1326,36 @@ window.ArchiveAPI = (function () {
           lastSyncedAt = new Date().toISOString();
           try { localStorage.setItem(LS_LAST_SYNC_KEY, lastSyncedAt); } catch {}
           setSyncState("synced", "");
+          window.ArchiveVault?.kick?.();
           return { ok: true, state: "synced", updated: false };
         }
 
+        if (remote.vault) {
+          window.ArchiveDrive?.rememberVaultPointers?.(remote.vault);
+        }
+
         const itemsMerge = mergeByUpdatedAt(localItems, remote.items, getDeletedMap(LS_DELETED_ITEMS_KEY), normalizeItem);
+        const logsMerge = mergeLogs(localLogs, remote.logs, getDeletedMap(LS_DELETED_LOGS_KEY));
         const listsMerge = mergeByUpdatedAt(localLists, remote.lists, getDeletedMap(LS_DELETED_LISTS_KEY));
         const historyMerge = mergeHistory(localHistory, remote.history);
         const integrationsMerge = mergeIntegrations(localIntegrations, remote.integrations);
 
         await Promise.all([
           storePutMany(STORE_ITEMS, LS_ITEMS_KEY, itemsMerge.merged),
+          storePutMany(STORE_LOGS, LS_LOGS_KEY, logsMerge.merged),
           storePutMany(STORE_LISTS, LS_LISTS_KEY, listsMerge.merged),
           storePutMany(STORE_HISTORY, LS_HISTORY_KEY, historyMerge.merged),
         ]);
         saveIntegrationsLocal(integrationsMerge.merged);
 
-        const needsPush = dirty || itemsMerge.localNewer || listsMerge.localNewer || historyMerge.localAdded || integrationsMerge.localNewer;
+        const needsPush = dirty || itemsMerge.localNewer || logsMerge.localNewer || listsMerge.localNewer || historyMerge.localAdded || integrationsMerge.localNewer;
         if (needsPush) {
           await window.ArchiveDrive.pushDatabase({
             version: 1,
             updated_at: new Date().toISOString(),
+            vault: window.ArchiveDrive?.getVaultPointers?.() || remote.vault || { root_folder_id: null, category_folders: {} },
             items: itemsMerge.merged,
+            logs: logsMerge.merged,
             lists: listsMerge.merged,
             history: historyMerge.merged,
             integrations: integrationsMerge.merged,
@@ -1268,6 +1369,7 @@ window.ArchiveAPI = (function () {
         try {
           window.dispatchEvent(new CustomEvent("archive:data-synced"));
         } catch {}
+        window.ArchiveVault?.kick?.();
         return { ok: true, state: "synced", updated: true };
       } catch (err) {
         if (err?.code === "NEEDS_REAUTH") {
@@ -1627,6 +1729,27 @@ window.ArchiveAPI = (function () {
     }
 
     schedulePush();
+    if (!options.skipVaultMeta && window.ArchiveVault?.enqueueJob) {
+      window.ArchiveVault.enqueueJob({ priority: 1, type: "SYNC_ITEM_METADATA", item_id: id }).catch(() => {});
+    }
+    return { ok: true, data: [merged] };
+  }
+
+  async function updateItemDrivePointers(id, drivePatch) {
+    const all = await readAllItems();
+    const existing = all.find((i) => i.id === id);
+    if (!existing) return { ok: false, error: "Item not found." };
+    const nextDrive = {
+      ...(existing.drive || {}),
+      ...(drivePatch || {}),
+    };
+    const merged = normalizeItem({
+      ...existing,
+      drive: nextDrive,
+    });
+    const ok = await storePut(STORE_ITEMS, LS_ITEMS_KEY, merged);
+    if (!ok) return { ok: false, error: "Local storage update failed." };
+    setDirty(true);
     return { ok: true, data: [merged] };
   }
 
@@ -1641,29 +1764,199 @@ window.ArchiveAPI = (function () {
     return { ok: true };
   }
 
-  async function addLog(itemId, note, { log_date = null, episode_no = null, page_no = null } = {}) {
+  function makeThoughtId(prefix = "th") {
+    const rand = Math.random().toString(36).slice(2, 6);
+    return `${prefix}_${Math.floor(Date.now() / 1000)}_${rand}`;
+  }
+
+  async function addThought(itemId, { text = "", files = [], log_date = null, episode_no = null, page_no = null } = {}) {
+    const cleanText = String(text || "").trim();
+    const fileList = Array.isArray(files) ? files.filter(Boolean) : [];
+    if (!cleanText && !fileList.length) {
+      return { ok: false, error: "Add text or a file." };
+    }
+
     const now = new Date().toISOString();
+    const thoughtId = makeThoughtId("th");
+    const attachments = [];
+
+    for (const f of fileList) {
+      const attId = makeThoughtId("att");
+      const name = String(f.name || "attachment").trim() || "attachment";
+      const mime = f.type || "application/octet-stream";
+      const size = Number(f.size || 0);
+      if (window.ArchiveDrive?.putFileBlob) {
+        await window.ArchiveDrive.putFileBlob({
+          id: attId,
+          blob: f,
+          mime,
+          name,
+          size,
+          updated_at: Date.now(),
+        });
+      }
+      attachments.push({
+        id: attId,
+        name,
+        mime,
+        size,
+        drive_file_id: null,
+        sync_state: "pending",
+      });
+    }
+
     const payload = {
-      id: makeId("log"),
+      id: thoughtId,
       item_id: itemId,
-      note,
+      text: cleanText,
+      note: cleanText,
+      attachments,
       user_id: userId(),
       log_date: log_date || localTodayStr(),
       created_at: now,
+      updated_at: now,
     };
     if (episode_no) payload.episode_no = Number(episode_no);
     if (page_no) payload.page_no = Number(page_no);
 
+    clearDeleted(LS_DELETED_LOGS_KEY, thoughtId);
     const ok = await storePut(STORE_LOGS, LS_LOGS_KEY, payload);
-    if (!ok) return { ok: false, error: "Local storage log write failed." };
+    if (!ok) return { ok: false, error: "Local storage thought write failed." };
 
     const item = await fetchItemById(itemId);
     if (item) {
-      const detail = episode_no ? `Note on EP ${episode_no}` : page_no ? `Note on PG ${page_no}` : "Added note";
+      const detail = attachments.length
+        ? `Added thought (${attachments.length} ${attachments.length === 1 ? "file" : "files"})`
+        : episode_no
+        ? `Note on EP ${episode_no}`
+        : page_no
+        ? `Note on PG ${page_no}`
+        : "Added note";
       await recordHistory(item, "edited", detail);
       schedulePush();
     }
+
+    if (window.ArchiveVault?.enqueueJob) {
+      for (const att of attachments) {
+        await window.ArchiveVault.enqueueJob({
+          priority: 1,
+          type: "UPLOAD_ATTACHMENT",
+          item_id: itemId,
+          payload: {
+            thought_id: thoughtId,
+            attachment_id: att.id,
+            name: att.name,
+            mime: att.mime,
+            size: att.size,
+          },
+        });
+      }
+      if (!attachments.length) {
+        await window.ArchiveVault.enqueueJob({
+          priority: 1,
+          type: "SYNC_ITEM_METADATA",
+          item_id: itemId,
+        });
+      }
+    }
+
     return { ok: true, data: [payload] };
+  }
+
+  async function addLog(itemId, note, { log_date = null, episode_no = null, page_no = null, files = [] } = {}) {
+    return addThought(itemId, { text: note, files, log_date, episode_no, page_no });
+  }
+
+  async function updateThoughtAttachment(thoughtId, attachmentId, patch = {}) {
+    const logs = await readAllLogs();
+    const target = logs.find((l) => l.id === thoughtId);
+    if (!target) return { ok: false, error: "Thought not found." };
+    const atts = Array.isArray(target.attachments) ? target.attachments.slice() : [];
+    const idx = atts.findIndex((a) => a.id === attachmentId);
+    if (idx === -1) return { ok: false, error: "Attachment not found." };
+    atts[idx] = { ...atts[idx], ...patch };
+    const updated = { ...target, attachments: atts, updated_at: new Date().toISOString() };
+    const ok = await storePut(STORE_LOGS, LS_LOGS_KEY, updated);
+    if (!ok) return { ok: false, error: "Local storage update failed." };
+    setDirty(true);
+    return { ok: true, data: updated };
+  }
+
+  async function deleteThoughtAttachment(itemId, thoughtId, attachmentId) {
+    const logs = await readAllLogs();
+    const target = logs.find((l) => l.id === thoughtId);
+    if (!target) return { ok: false, error: "Thought not found." };
+    const atts = Array.isArray(target.attachments) ? target.attachments : [];
+    const removed = atts.find((a) => a.id === attachmentId);
+    const remaining = atts.filter((a) => a.id !== attachmentId);
+
+    if (window.ArchiveDrive?.deleteFileBlob) {
+      await window.ArchiveDrive.deleteFileBlob(attachmentId);
+    }
+
+    const text = String(target.text ?? target.note ?? "").trim();
+    if (!text && !remaining.length) {
+      markDeleted(LS_DELETED_LOGS_KEY, thoughtId);
+      await storeDelete(STORE_LOGS, LS_LOGS_KEY, thoughtId);
+    } else {
+      const updated = { ...target, attachments: remaining, updated_at: new Date().toISOString() };
+      await storePut(STORE_LOGS, LS_LOGS_KEY, updated);
+    }
+
+    if (removed && window.ArchiveVault?.enqueueJob) {
+      await window.ArchiveVault.enqueueJob({
+        priority: 1,
+        type: "DELETE_ATTACHMENT",
+        item_id: itemId,
+        payload: {
+          attachment_id: attachmentId,
+          drive_file_id: removed.drive_file_id || null,
+        },
+      });
+      await window.ArchiveVault.enqueueJob({
+        priority: 1,
+        type: "SYNC_ITEM_METADATA",
+        item_id: itemId,
+      });
+    }
+    schedulePush();
+    return { ok: true };
+  }
+
+  async function deleteThought(itemId, thoughtId) {
+    const logs = await readAllLogs();
+    const target = logs.find((l) => l.id === thoughtId);
+    if (!target) return { ok: false, error: "Thought not found." };
+    const atts = Array.isArray(target.attachments) ? target.attachments : [];
+
+    for (const att of atts) {
+      if (window.ArchiveDrive?.deleteFileBlob) {
+        await window.ArchiveDrive.deleteFileBlob(att.id);
+      }
+      if (window.ArchiveVault?.enqueueJob) {
+        await window.ArchiveVault.enqueueJob({
+          priority: 1,
+          type: "DELETE_ATTACHMENT",
+          item_id: itemId,
+          payload: {
+            attachment_id: att.id,
+            drive_file_id: att.drive_file_id || null,
+          },
+        });
+      }
+    }
+
+    markDeleted(LS_DELETED_LOGS_KEY, thoughtId);
+    await storeDelete(STORE_LOGS, LS_LOGS_KEY, thoughtId);
+    if (window.ArchiveVault?.enqueueJob) {
+      await window.ArchiveVault.enqueueJob({
+        priority: 1,
+        type: "SYNC_ITEM_METADATA",
+        item_id: itemId,
+      });
+    }
+    schedulePush();
+    return { ok: true };
   }
 
   // ---------------- TV & Anime Seasons & Episodes tracking ----------------
@@ -2225,24 +2518,9 @@ window.ArchiveAPI = (function () {
 
     schedulePush();
 
-    // Queue background poster archiving gently (max 3 concurrent)
-    if (archivePosters && window.ArchiveDrive?.hasToken?.()) {
-      const queue = normalizedBatch
-        .filter((i) => i.poster_url && !i.poster_drive_id && !i.poster_custom && /^https:\/\//i.test(i.poster_url))
-        .slice(0, 60);
-      if (queue.length) {
-        setTimeout(async () => {
-          const concurrency = 3;
-          let idx = 0;
-          async function worker() {
-            while (idx < queue.length) {
-              const target = queue[idx++];
-              await archiveRemotePoster(target.id).catch(() => {});
-            }
-          }
-          await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
-        }, 500);
-      }
+    // Hand poster archiving over to Priority 2 background vault archiver (1 item / 5s)
+    if (archivePosters) {
+      window.ArchiveVault?.kick?.();
     }
 
     return { ok: true, count: normalizedBatch.length, items: normalizedBatch };
@@ -2257,30 +2535,39 @@ window.ArchiveAPI = (function () {
       return { ok: false, error: "Invalid Archive JSON backup." };
     }
     const items = Array.isArray(backupObj.items) ? backupObj.items : [];
+    const logs = Array.isArray(backupObj.logs) ? backupObj.logs : [];
     const lists = Array.isArray(backupObj.lists) ? backupObj.lists : [];
     const history = Array.isArray(backupObj.history) ? backupObj.history : [];
     const integrations = (backupObj.integrations && typeof backupObj.integrations === "object")
       ? backupObj.integrations
       : null;
 
+    if (backupObj.vault && typeof backupObj.vault === "object") {
+      window.ArchiveDrive?.rememberVaultPointers?.(backupObj.vault);
+    }
+
     if (mode === "overwrite") {
       const normItems = items.map(normalizeItem);
       await Promise.all([
         storePutMany(STORE_ITEMS, LS_ITEMS_KEY, normItems),
+        storePutMany(STORE_LOGS, LS_LOGS_KEY, logs),
         storePutMany(STORE_LISTS, LS_LISTS_KEY, lists),
         storePutMany(STORE_HISTORY, LS_HISTORY_KEY, history),
       ]);
     } else {
-      const [localItems, localLists, localHistory] = await Promise.all([
+      const [localItems, localLogs, localLists, localHistory] = await Promise.all([
         storeGetAll(STORE_ITEMS, LS_ITEMS_KEY),
+        storeGetAll(STORE_LOGS, LS_LOGS_KEY),
         storeGetAll(STORE_LISTS, LS_LISTS_KEY),
         storeGetAll(STORE_HISTORY, LS_HISTORY_KEY),
       ]);
       const itemsMerge = mergeByUpdatedAt(localItems, items, {}, normalizeItem);
+      const logsMerge = mergeLogs(localLogs, logs, {});
       const listsMerge = mergeByUpdatedAt(localLists, lists, {});
       const historyMerge = mergeHistory(localHistory, history);
       await Promise.all([
         storePutMany(STORE_ITEMS, LS_ITEMS_KEY, itemsMerge.merged),
+        storePutMany(STORE_LOGS, LS_LOGS_KEY, logsMerge.merged),
         storePutMany(STORE_LISTS, LS_LISTS_KEY, listsMerge.merged),
         storePutMany(STORE_HISTORY, LS_HISTORY_KEY, historyMerge.merged),
       ]);
@@ -2294,7 +2581,7 @@ window.ArchiveAPI = (function () {
     await recordHistoryEntry("Archive Backup", "", "added", `Restored backup (${items.length} items, ${lists.length} lists)`, "");
     schedulePush();
     try { window.dispatchEvent(new CustomEvent("archive:data-synced")); } catch {}
-    return { ok: true, counts: { items: items.length, lists: lists.length, history: history.length } };
+    return { ok: true, counts: { items: items.length, lists: lists.length, history: history.length, logs: logs.length } };
   }
 
   let animeRepairDone = false;
@@ -2403,8 +2690,13 @@ window.ArchiveAPI = (function () {
     fetchHistory,
     addItem,
     updateItem,
+    updateItemDrivePointers,
     deleteItem,
     addLog,
+    addThought,
+    updateThoughtAttachment,
+    deleteThoughtAttachment,
+    deleteThought,
     search,
     bulkUpsertItems,
     recordHistoryEntry,

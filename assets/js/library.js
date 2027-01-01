@@ -868,10 +868,177 @@ function detailSizeFact(data, mediaKey) {
   return data.total_units ? ["Length", `${data.total_units}${data.unit_label ? " " + data.unit_label : ""}`] : null;
 }
 
+function detailThoughtAttachmentHTML(logId, att) {
+  const isImg = window.ArchiveVault?.isImageAttachment
+    ? window.ArchiveVault.isImageAttachment(att)
+    : /^image\//i.test(att.mime || "");
+  const isPending = !att.drive_file_id && att.sync_state === "pending";
+  const badge = window.ArchiveVault?.fileTypeBadge ? window.ArchiveVault.fileTypeBadge(att.mime, att.name) : "FILE";
+  const sizeStr = window.ArchiveVault?.formatFileSize ? window.ArchiveVault.formatFileSize(att.size) : "";
+  const syncDot = isPending
+    ? `<span class="thought-sync-indicator" title="Syncing" aria-label="Syncing"><span class="thought-sync-dot"></span><span>syncing</span></span>`
+    : "";
+
+  if (isImg) {
+    return `
+      <div class="thought-img-card" data-att-card-id="${ArchiveUI.esc(att.id)}">
+        <button type="button" class="thought-img-btn js-att-open-img" data-att-id="${ArchiveUI.esc(att.id)}" data-att-drive-id="${ArchiveUI.esc(att.drive_file_id || "")}" data-att-mime="${ArchiveUI.esc(att.mime || "")}" data-att-name="${ArchiveUI.esc(att.name || "image")}" data-att-size="${ArchiveUI.esc(att.size || 0)}" aria-label="Preview ${ArchiveUI.esc(att.name || "image")}">
+          <img class="thought-img-thumb is-loading" data-att-id="${ArchiveUI.esc(att.id)}" data-att-drive-id="${ArchiveUI.esc(att.drive_file_id || "")}" data-att-mime="${ArchiveUI.esc(att.mime || "")}" data-att-name="${ArchiveUI.esc(att.name || "image")}" data-att-size="${ArchiveUI.esc(att.size || 0)}" alt="${ArchiveUI.esc(att.name || "")}"/>
+        </button>
+        ${syncDot}
+        <button type="button" class="thought-att-del js-del-att" data-log-id="${ArchiveUI.esc(logId)}" data-att-id="${ArchiveUI.esc(att.id)}" aria-label="Remove attachment" title="Remove">×</button>
+      </div>`;
+  }
+
+  return `
+    <div class="thought-file-chip" data-att-card-id="${ArchiveUI.esc(att.id)}">
+      <a class="thought-file-link js-att-open-file" href="#" target="_blank" rel="noopener noreferrer" data-att-id="${ArchiveUI.esc(att.id)}" data-att-drive-id="${ArchiveUI.esc(att.drive_file_id || "")}" data-att-mime="${ArchiveUI.esc(att.mime || "")}" data-att-name="${ArchiveUI.esc(att.name || "file")}" data-att-size="${ArchiveUI.esc(att.size || 0)}">
+        <span class="thought-file-badge">${ArchiveUI.esc(badge)}</span>
+        <span class="thought-file-meta">
+          <span class="thought-file-name">${ArchiveUI.esc(att.name || "file")}</span>
+          <span class="thought-file-sub">${ArchiveUI.esc(sizeStr)}${isPending ? " / syncing" : ""}</span>
+        </span>
+      </a>
+      ${isPending ? `<span class="thought-sync-dot shrink-0" title="Syncing" aria-label="Syncing"></span>` : ""}
+      <button type="button" class="thought-att-del-inline js-del-att" data-log-id="${ArchiveUI.esc(logId)}" data-att-id="${ArchiveUI.esc(att.id)}" aria-label="Remove attachment" title="Remove">×</button>
+    </div>`;
+}
+
 function detailThoughtHTML(log) {
   const when = formatDetailDate(log.log_date || log.created_at);
   const tag = log.episode_no ? `EP ${log.episode_no} / ` : log.page_no ? `PG ${log.page_no} / ` : "";
-  return `<div class="detail-thought-card"><div class="log-meta">${ArchiveUI.esc(tag + when)}</div><p class="font-body-md text-primary text-sm mt-1 whitespace-pre-wrap">${ArchiveUI.esc(log.note)}</p></div>`;
+  const text = String(log.text ?? log.note ?? "").trim();
+  const atts = Array.isArray(log.attachments) ? log.attachments : [];
+  const imgAtts = atts.filter((a) => window.ArchiveVault?.isImageAttachment ? window.ArchiveVault.isImageAttachment(a) : /^image\//i.test(a.mime || ""));
+  const fileAtts = atts.filter((a) => !(window.ArchiveVault?.isImageAttachment ? window.ArchiveVault.isImageAttachment(a) : /^image\//i.test(a.mime || "")));
+
+  return `
+    <div class="detail-thought-card" data-log-id="${ArchiveUI.esc(log.id)}">
+      <div class="detail-thought-head">
+        <div class="log-meta">${ArchiveUI.esc(tag + when)}</div>
+        <button type="button" class="thought-card-del js-del-thought" data-log-id="${ArchiveUI.esc(log.id)}" aria-label="Delete thought" title="Delete">×</button>
+      </div>
+      ${text ? `<p class="font-body-md text-primary text-sm mt-1 whitespace-pre-wrap">${ArchiveUI.esc(text)}</p>` : ""}
+      ${imgAtts.length ? `<div class="thought-img-grid">${imgAtts.map((a) => detailThoughtAttachmentHTML(log.id, a)).join("")}</div>` : ""}
+      ${fileAtts.length ? `<div class="thought-file-list">${fileAtts.map((a) => detailThoughtAttachmentHTML(log.id, a)).join("")}</div>` : ""}
+    </div>`;
+}
+
+let activeThoughtUpdatedCleanup = null;
+
+function wireThoughtsDump(root, data, catSlug, itemSlug) {
+  if (activeThoughtUpdatedCleanup) {
+    activeThoughtUpdatedCleanup();
+    activeThoughtUpdatedCleanup = null;
+  }
+
+  const rerender = () => renderItem(catSlug, itemSlug);
+  const dropZone = document.getElementById("thoughts-drop-zone");
+
+  if (dropZone) {
+    let dragDepth = 0;
+    const setDropActive = (on) => dropZone.classList.toggle("is-drop-active", on);
+
+    dropZone.addEventListener("dragenter", (e) => {
+      if (!e.dataTransfer || !e.dataTransfer.types || ![...e.dataTransfer.types].includes("Files")) return;
+      e.preventDefault();
+      dragDepth += 1;
+      setDropActive(true);
+    });
+    dropZone.addEventListener("dragover", (e) => {
+      if (!e.dataTransfer || !e.dataTransfer.types || ![...e.dataTransfer.types].includes("Files")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      setDropActive(true);
+    });
+    dropZone.addEventListener("dragleave", () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) setDropActive(false);
+    });
+    dropZone.addEventListener("drop", async (e) => {
+      dragDepth = 0;
+      setDropActive(false);
+      const files = [...(e.dataTransfer?.files || [])];
+      if (!files.length) return;
+      e.preventDefault();
+      await window.ArchiveAPI.addThought(data.id, { text: "", files });
+      rerender();
+    });
+
+    dropZone.addEventListener("paste", async (e) => {
+      const imgs = window.ArchiveVault?.extractPastedImages ? window.ArchiveVault.extractPastedImages(e) : [];
+      if (!imgs.length) return;
+      e.preventDefault();
+      await window.ArchiveAPI.addThought(data.id, { text: "", files: imgs });
+      rerender();
+    });
+  }
+
+  // Hydrate attachment thumbnails and links from IndexedDB or private Drive fetch
+  window.ArchiveVault?.hydrateAttachmentsIn?.(root);
+
+  root.querySelectorAll(".js-att-open-img").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const att = {
+        id: btn.dataset.attId,
+        drive_file_id: btn.dataset.attDriveId || "",
+        mime: btn.dataset.attMime || "",
+        name: btn.dataset.attName || "image",
+        size: Number(btn.dataset.attSize || 0),
+      };
+      const url = await window.ArchiveVault?.loadAttachmentObjectUrl?.(att);
+      if (url) ArchiveUI.openLightbox({ url, name: att.name });
+    });
+  });
+
+  root.querySelectorAll(".js-att-open-file").forEach((link) => {
+    link.addEventListener("click", async (e) => {
+      const att = {
+        id: link.dataset.attId,
+        drive_file_id: link.dataset.attDriveId || "",
+        mime: link.dataset.attMime || "",
+        name: link.dataset.attName || "file",
+        size: Number(link.dataset.attSize || 0),
+      };
+      const href = link.getAttribute("href") || "";
+      if (href.startsWith("blob:")) return;
+      e.preventDefault();
+      const url = await window.ArchiveVault?.loadAttachmentObjectUrl?.(att);
+      if (url) {
+        link.href = url;
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    });
+  });
+
+  root.querySelectorAll(".js-del-att").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const logId = btn.dataset.logId;
+      const attId = btn.dataset.attId;
+      if (!logId || !attId) return;
+      await window.ArchiveAPI.deleteThoughtAttachment(data.id, logId, attId);
+      rerender();
+    });
+  });
+
+  root.querySelectorAll(".js-del-thought").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const logId = btn.dataset.logId;
+      if (!logId) return;
+      await window.ArchiveAPI.deleteThought(data.id, logId);
+      rerender();
+    });
+  });
+
+  const onThoughtUpdated = (ev) => {
+    if (ev?.detail?.itemId === data.id) {
+      rerender();
+    }
+  };
+  window.addEventListener("archive:thought-updated", onThoughtUpdated);
+  activeThoughtUpdatedCleanup = () => window.removeEventListener("archive:thought-updated", onThoughtUpdated);
 }
 
 function buildEffectiveSeasons(data) {
@@ -1258,7 +1425,7 @@ function renderYouTubeDetail(root, data, cat, arch, logs) {
           <h3 class="font-headline-md text-primary uppercase text-base">Thoughts</h3>
           ${ArchiveUI.addLogButtonHTML()}
         </div>
-        <div class="yt-thoughts-box">
+        <div class="yt-thoughts-box thoughts-drop-zone" id="thoughts-drop-zone" tabindex="-1">
           <div id="log-list">${logs.length ? logs.map(detailThoughtHTML).join("") : `<div class="detail-thoughts-empty">NO THOUGHTS YET</div>`}</div>
         </div>
       </section>
@@ -1271,6 +1438,7 @@ function renderYouTubeDetail(root, data, cat, arch, logs) {
   ArchiveUI.wireAddLogButton(data.id, arch.log);
   ArchiveUI.wireEditButton(data, cat.slug);
   ArchiveUI.wirePosterEdit(data.id, () => renderItem(cat.slug, data.slug));
+  wireThoughtsDump(root, data, cat.slug, data.slug);
 
   const descBox = document.getElementById("yt-desc-box");
   const descEl = document.getElementById("yt-desc-text");
@@ -1427,7 +1595,7 @@ async function renderItem(category, itemSlug) {
           <h3 class="font-headline-md text-primary uppercase text-base">Thoughts</h3>
           ${ArchiveUI.addLogButtonHTML()}
         </div>
-        <div class="detail-thoughts-box">
+        <div class="detail-thoughts-box thoughts-drop-zone" id="thoughts-drop-zone" tabindex="-1">
           <div id="log-list">${logs.length ? logs.map(detailThoughtHTML).join("") : `<div class="detail-thoughts-empty">NO THOUGHTS YET</div>`}</div>
         </div>
       </section>` : ""}
@@ -1440,6 +1608,7 @@ async function renderItem(category, itemSlug) {
   ArchiveUI.wireAddLogButton(data.id, arch.log);
   ArchiveUI.wireEditButton(data, cat.slug);
   ArchiveUI.wirePosterEdit(data.id, () => renderItem(category, itemSlug));
+  wireThoughtsDump(root, data, category, itemSlug);
 
   // Floating status popover (never stretches poster or pushes layout)
   const statusBtn = document.getElementById("detail-status-btn");
