@@ -2,7 +2,7 @@
 // ARCHIVE: Library
 // One file, one route (/library/:path* -> library.html), three views:
 //   /library                    -> grouped folder grid + custom lists (+ global filter)
-//   /library/:category          -> responsive grid defaulting to Watched (past) + catalog filter/sort
+//   /library/:category          -> responsive grid showing all items by default + catalog filter/sort
 //   /library/:category/:item    -> single item + seasons/episodes + logs
 // ============================================================
 
@@ -38,7 +38,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 
 function defaultFilterState() {
   return {
-    status: "past",        // Default to Watched / Read / Played only; "all" shows everything
+    status: null,          // null = show all items; tapping a status pill filters to that status
     sort: "watched_date",  // "watched_date" | "release_year" | "rating" | "title"
     dir: "desc",           // "desc" | "asc"
     watchedYear: "",       // "" | "this_year" | "YYYY"
@@ -55,7 +55,7 @@ let currentFilterScope = null; // { key, categorySlug, cat, allItems, onApply }
 
 function isNonDefaultFilter(state) {
   return (
-    state.status !== "past" ||
+    Boolean(state.status) ||
     state.sort !== "watched_date" ||
     state.dir !== "desc" ||
     Boolean(state.watchedYear) ||
@@ -70,7 +70,10 @@ function readFiltersFromUrl() {
   const state = defaultFilterState();
   const params = new URLSearchParams(window.location.search);
   const st = params.get("status");
-  if (st) state.status = st.trim().toLowerCase();
+  if (st) {
+    const norm = st.trim().toLowerCase();
+    state.status = norm === "all" ? null : norm;
+  }
   if (params.get("sort")) state.sort = params.get("sort");
   if (params.get("dir") === "asc" || params.get("dir") === "desc") state.dir = params.get("dir");
   if (params.get("wy")) state.watchedYear = params.get("wy");
@@ -90,7 +93,7 @@ function getFilterState(key) {
 
 function writeFiltersToUrl(state) {
   const params = new URLSearchParams();
-  if (state.status !== "past") params.set("status", state.status);
+  if (state.status) params.set("status", state.status);
   if (state.sort !== "watched_date") params.set("sort", state.sort);
   if (state.dir !== "desc") params.set("dir", state.dir);
   if (state.watchedYear) params.set("wy", state.watchedYear);
@@ -384,8 +387,7 @@ function renderFilterDrawerContents() {
       <div class="filter-section">
         <span class="filter-section-label">Status</span>
         <div class="filter-chip-group">
-          ${statuses.map((s) => `<button type="button" class="filter-chip js-f-status ${state.status === s.value ? "active" : ""}" data-status="${s.value}">${ArchiveUI.esc(s.label)}</button>`).join("")}
-          <button type="button" class="filter-chip js-f-status ${state.status === "all" ? "active" : ""}" data-status="all">All</button>
+          ${statuses.map((s) => `<button type="button" class="filter-chip js-f-status ${state.status === s.value ? "active" : ""}" data-status="${s.value}" aria-pressed="${state.status === s.value ? "true" : "false"}">${ArchiveUI.esc(s.label)}</button>`).join("")}
         </div>
       </div>
 
@@ -452,7 +454,8 @@ function renderFilterDrawerContents() {
 
   drawer.querySelectorAll(".js-f-status").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.status = btn.dataset.status || "past";
+      const clicked = btn.dataset.status || null;
+      state.status = clicked && state.status === clicked ? null : clicked;
       applyAndRefresh();
     });
   });
@@ -555,7 +558,7 @@ async function renderFolderGrid() {
           }).join("")}</div>`
         : `<div class="folder-empty">
             <div class="mb-3">NO MATCHES</div>
-            <button type="button" id="empty-reset-filters" class="brut-btn-sm primary">Reset</button>
+            <button type="button" id="empty-reset-filters" class="brut-btn-sm primary">Reset Filters</button>
           </div>`;
       document.getElementById("empty-reset-filters")?.addEventListener("click", () => resetFiltersForScope(filterKey));
       window.ArchiveAPI.hydratePostersIn(root);
@@ -755,29 +758,14 @@ async function renderRoom(slug) {
     }
 
     if (!items.length) {
-      const futureLbl = window.getStatusLabel(cat.slug, "future");
-      const currentStatusLbl = state.status === "all" ? "ALL" : window.getStatusLabel(cat.slug, state.status).toUpperCase();
+      const currentStatusLbl = state.status ? window.getStatusLabel(cat.slug, state.status).toUpperCase() : "";
+      const emptyTitle = currentStatusLbl ? `NO ${ArchiveUI.esc(currentStatusLbl)} ITEMS` : "NO MATCHING ITEMS";
       root.innerHTML = `
         <div class="folder-empty">
-          <div class="mb-3">NO ${ArchiveUI.esc(currentStatusLbl)} ITEMS</div>
-          <div class="flex flex-wrap justify-center gap-2">
-            ${state.status === "past"
-              ? `<button type="button" id="empty-switch-future" class="brut-btn-sm primary">${ArchiveUI.esc(futureLbl)}</button>
-                 <button type="button" id="empty-switch-all" class="brut-btn-sm">All</button>`
-              : `<button type="button" id="empty-reset-filters" class="brut-btn-sm primary">Reset</button>`}
-          </div>
+          <div class="mb-3">${emptyTitle}</div>
+          <button type="button" id="empty-reset-filters" class="brut-btn-sm primary">Reset Filters</button>
         </div>`;
 
-      document.getElementById("empty-switch-future")?.addEventListener("click", () => {
-        state.status = "future";
-        writeFiltersToUrl(state);
-        drawRoomGrid();
-      });
-      document.getElementById("empty-switch-all")?.addEventListener("click", () => {
-        state.status = "all";
-        writeFiltersToUrl(state);
-        drawRoomGrid();
-      });
       document.getElementById("empty-reset-filters")?.addEventListener("click", () => resetFiltersForScope(filterKey));
       return;
     }
