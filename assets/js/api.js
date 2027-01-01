@@ -1112,8 +1112,26 @@ window.ArchiveAPI = (function () {
         const lt = new Date(lVal.updated_at || lVal.last_sync_at || lVal.connected_at || 0).getTime();
         const rt = new Date(rVal.updated_at || rVal.last_sync_at || rVal.connected_at || 0).getTime();
         if (lt > rt) {
-          merged[k] = lVal;
+          merged[k] = {
+            ...rVal,
+            ...lVal,
+            access_token: lVal.access_token || rVal.access_token || "",
+            refresh_token: lVal.refresh_token || rVal.refresh_token || "",
+            username: lVal.username || rVal.username || "",
+            connected_at: lVal.connected_at || rVal.connected_at || null,
+          };
           localNewer = true;
+        } else {
+          const restoredToken = !rVal.access_token && lVal.access_token;
+          merged[k] = {
+            ...lVal,
+            ...rVal,
+            access_token: rVal.access_token || lVal.access_token || "",
+            refresh_token: rVal.refresh_token || lVal.refresh_token || "",
+            username: rVal.username || lVal.username || "",
+            connected_at: rVal.connected_at || lVal.connected_at || null,
+          };
+          if (restoredToken) localNewer = true;
         }
       }
     }

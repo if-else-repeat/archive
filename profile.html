@@ -24,148 +24,99 @@
 <script defer src="/assets/js/tailwind-config.js"></script>
 <link href="/assets/css/brutalist.css" rel="stylesheet"/>
 </head>
-<body class="bg-background text-on-surface font-body-md overflow-x-hidden min-h-screen pb-10">
+<body class="bg-background text-on-surface font-body-md overflow-x-hidden min-h-screen">
 <div id="auth-gate"><div class="spin"></div></div>
 <div class="noise-overlay"></div>
 
 <div id="archive-header"></div>
 
-<main class="max-w-md mx-auto p-4 md:p-8 pt-6">
+<main class="profile-shell">
 
-  <!-- 1. Minimal User Header + Sign Out -->
-  <div class="curved-card p-5 flex items-center justify-between gap-3 mb-5">
-    <div class="flex items-center gap-3 min-w-0">
-      <div class="w-12 h-12 rounded-2xl bg-brut-yellow border-3 border-black flex items-center justify-center font-headline-md text-xl text-black shrink-0" id="profile-initial"></div>
-      <div class="font-body-md text-primary text-sm truncate" id="profile-email"></div>
+  <!-- 1. Top Profile Block (name only, no email) -->
+  <section class="profile-card profile-identity-card" id="profile-identity">
+    <div id="profile-signed-in" class="profile-identity-row">
+      <div class="profile-avatar" id="profile-avatar" aria-hidden="true"></div>
+      <div class="profile-name" id="profile-name">Archivist</div>
     </div>
-    <button id="sign-out-btn" class="icon-btn shrink-0" aria-label="Sign out"><span class="material-symbols-outlined">logout</span></button>
-  </div>
-
-  <!-- 2. Compact Library Counts -->
-  <div class="grid grid-cols-3 gap-3 mb-5">
-    <div class="curved-card p-4">
-      <div id="stat-future-label" class="font-meta-mono text-[10px] text-surface-variant uppercase">Queued</div>
-      <div id="stat-future" class="font-headline-md text-primary text-2xl mt-1">0</div>
+    <div id="profile-signed-out" class="hidden">
+      <button type="button" id="profile-signin-btn" class="profile-action-btn profile-signin-btn">Sign In with Google</button>
     </div>
-    <div class="curved-card p-4">
-      <div id="stat-present-label" class="font-meta-mono text-[10px] text-surface-variant uppercase">Active</div>
-      <div id="stat-present" class="font-headline-md text-primary text-2xl mt-1">0</div>
-    </div>
-    <div class="curved-card p-4">
-      <div id="stat-past-label" class="font-meta-mono text-[10px] text-surface-variant uppercase">Done</div>
-      <div id="stat-past" class="font-headline-md text-primary text-2xl mt-1">0</div>
-    </div>
-  </div>
+  </section>
 
-  <!-- 3. Integrations & Data -->
-  <div class="curved-card p-5" id="integrations-card">
-    <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-3">Integrations &amp; Data</div>
-
-    <div class="mb-3">
-      <div class="flex items-center justify-between gap-2 mb-2">
-        <div>
-          <div class="font-body-md text-primary text-sm font-bold">Simkl</div>
-          <div id="simkl-status-text" class="font-meta-mono text-[10px] text-surface-variant uppercase">Not connected</div>
-        </div>
-        <a id="simkl-connect-btn" href="/api/simkl-auth?action=login" class="brut-btn-sm primary">Connect Simkl</a>
-      </div>
-      <div id="simkl-controls" class="hidden flex-col gap-2">
-        <div class="flex flex-wrap gap-2">
-          <button id="simkl-pull-btn" type="button" class="brut-btn-sm primary">Pull</button>
-          <button id="simkl-push-btn" type="button" class="brut-btn-sm">Push</button>
-          <button id="simkl-disconnect-btn" type="button" class="brut-btn-sm danger">Disconnect</button>
-        </div>
-        <label class="inline-flex items-center gap-2 font-meta-mono text-[10px] text-surface-variant uppercase cursor-pointer mt-1">
-          <input id="simkl-autosync-toggle" type="checkbox" style="accent-color:#FFFF00;width:14px;height:14px;"/>
-          Auto-sync
-        </label>
-      </div>
-      <div id="simkl-msg" class="font-meta-mono text-[10px] text-brut-cyan mt-2 hidden"></div>
-    </div>
-
-    <div class="integ-divider"></div>
-
-    <div class="mb-3">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">Platform Import</div>
-      <div class="flex flex-col gap-2">
-        <select id="platform-source-select" class="field-input text-sm">
-          <option value="anilist">AniList</option>
-          <option value="kitsu">Kitsu</option>
-          <option value="mal">MyAnimeList</option>
-          <option value="trakt">Trakt</option>
-          <option value="steam">Steam</option>
-        </select>
-        <div class="flex gap-2">
-          <input id="platform-username-input" class="field-input text-sm" placeholder="Username or Steam ID" type="text"/>
-          <button id="platform-fetch-btn" type="button" class="brut-btn-sm primary shrink-0">Fetch</button>
+  <!-- 2. Export & Import Controls -->
+  <section class="profile-card profile-list-card" aria-label="Data transfer">
+    <div class="profile-accordion">
+      <button type="button" id="export-row-toggle" class="profile-row-btn" aria-expanded="false" aria-controls="export-row-panel">
+        <span class="profile-row-label">Export</span>
+        <span class="profile-row-meta">
+          <span id="export-feedback" class="profile-inline-feedback hidden" role="status" aria-live="polite"></span>
+          <svg class="profile-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div id="export-row-panel" class="profile-row-panel hidden">
+        <div class="profile-choice-grid">
+          <button type="button" id="export-csv-btn" class="profile-action-btn">CSV</button>
+          <button type="button" id="export-json-btn" class="profile-action-btn">JSON</button>
         </div>
       </div>
     </div>
 
-    <div class="integ-divider"></div>
+    <div class="profile-divider"></div>
 
-    <div class="mb-3">
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">File Import</div>
-      <div class="flex flex-col gap-2">
-        <select id="file-format-select" class="field-input text-sm">
-          <option value="auto">Auto-detect</option>
-          <option value="goodreads">Goodreads CSV</option>
-          <option value="netflix">Netflix CSV</option>
-          <option value="imdb">IMDb CSV</option>
-          <option value="letterboxd">Letterboxd CSV</option>
-          <option value="hltb">HLTB CSV</option>
-          <option value="yamtrack">Yamtrack CSV</option>
-          <option value="trakt-zip">Trakt ZIP</option>
-          <option value="archive-json">Archive JSON</option>
-        </select>
-        <label for="import-file-input" class="upload-btn text-center">
-          <span class="material-symbols-outlined text-base">upload_file</span>
-          <span id="import-file-label">Choose file</span>
-        </label>
-        <input id="import-file-input" type="file" accept=".csv,.zip,.json,text/csv,application/json,application/zip" class="hidden"/>
+    <div class="profile-accordion">
+      <button type="button" id="import-row-toggle" class="profile-row-btn" aria-expanded="false" aria-controls="import-row-panel">
+        <span class="profile-row-label">Import</span>
+        <span class="profile-row-meta">
+          <span id="import-feedback" class="profile-inline-feedback hidden" role="status" aria-live="polite"></span>
+          <svg class="profile-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </span>
+      </button>
+      <div id="import-row-panel" class="profile-row-panel hidden">
+        <button type="button" id="import-trigger-btn" class="profile-action-btn w-full">Choose File</button>
+        <input id="import-file-input" type="file" accept=".json,.csv,application/json,text/csv" class="hidden"/>
       </div>
     </div>
+  </section>
 
-    <div id="import-preview-box" class="hidden border-2 border-surface-variant bg-background p-3 mb-3">
-      <div id="import-preview-summary" class="font-meta-mono text-[10px] text-brut-yellow uppercase mb-2"></div>
-      <div id="import-merge-options" class="flex flex-col gap-2 mb-3">
-        <select id="import-merge-mode" class="field-input text-sm">
-          <option value="smart">Smart Merge</option>
-          <option value="skip">Skip Existing</option>
-          <option value="overwrite">Overwrite Existing</option>
-        </select>
-        <label id="import-resolve-wrap" class="inline-flex items-center gap-2 font-meta-mono text-[10px] text-surface-variant uppercase cursor-pointer">
-          <input id="import-resolve-toggle" type="checkbox" checked style="accent-color:#FFFF00;width:14px;height:14px;"/>
-          Resolve metadata
-        </label>
+  <!-- 3. Simkl Sync Row -->
+  <section class="profile-card profile-simkl-card" aria-label="Simkl sync">
+    <div class="profile-simkl-row">
+      <div class="profile-simkl-brand">
+        <span class="profile-simkl-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="20" height="20" rx="4" fill="#1c1b1b" stroke="#2e2e2d" stroke-width="1.5"/>
+            <path d="M7.5 15.2c0 1.4 1.3 2.3 3.4 2.3 2.3 0 3.9-1 3.9-2.8 0-1.6-1-2.3-3.1-2.8l-1-.2c-1-.2-1.4-.5-1.4-1.1 0-.7.7-1.1 1.8-1.1 1.1 0 1.8.4 1.9 1.2h2c-.1-1.9-1.6-3-3.8-3-2.3 0-3.9 1.1-3.9 2.9 0 1.5.9 2.3 3 2.8l1 .2c1.1.2 1.5.5 1.5 1.2 0 .7-.8 1.2-2 1.2-1.2 0-2-.5-2.1-1.3H7.5z" fill="#FFFF00"/>
+          </svg>
+        </span>
+        <span class="profile-row-label">Simkl</span>
       </div>
-      <div class="flex gap-2">
-        <button id="import-confirm-btn" type="button" class="brut-btn-sm primary flex-grow">Import</button>
-        <button id="import-cancel-btn" type="button" class="brut-btn-sm danger">Cancel</button>
-      </div>
-    </div>
 
-    <div id="import-progress-box" class="hidden mb-3">
-      <div class="flex items-center justify-between gap-2 mb-1">
-        <span id="import-progress-label" class="font-meta-mono text-[10px] text-brut-cyan uppercase">Processing...</span>
-        <button id="import-abort-btn" type="button" class="brut-btn-sm danger">Stop</button>
-      </div>
-      <div class="brut-progress-track">
-        <div id="import-progress-fill" class="brut-progress-fill"></div>
-      </div>
-    </div>
-
-    <div id="import-feedback" class="font-meta-mono text-[10px] text-brut-cyan mt-2 hidden"></div>
-
-    <div class="integ-divider"></div>
-
-    <div>
-      <div class="font-meta-mono text-[10px] text-surface-variant uppercase mb-2">Export</div>
-      <div class="grid grid-cols-2 gap-2">
-        <button id="export-json-btn" type="button" class="brut-btn-sm">JSON Backup</button>
-        <button id="export-csv-btn" type="button" class="brut-btn-sm">Yamtrack CSV</button>
+      <div class="profile-simkl-actions">
+        <span id="simkl-feedback" class="profile-inline-feedback hidden" role="status" aria-live="polite"></span>
+        <a id="simkl-connect-btn" href="/api/simkl-auth?action=login" class="profile-action-btn profile-connect-btn">Connect</a>
+        <div id="simkl-sync-controls" class="profile-sync-btns hidden">
+          <button type="button" id="simkl-pull-btn" class="profile-icon-btn" aria-label="Pull from Simkl" title="Pull from Simkl">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <path d="M12 4v11"/>
+              <path d="M7 10l5 5 5-5"/>
+              <path d="M5 19h14"/>
+            </svg>
+          </button>
+          <button type="button" id="simkl-push-btn" class="profile-icon-btn" aria-label="Push to Simkl" title="Push to Simkl">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <path d="M12 15V4"/>
+              <path d="M7 9l5-5 5 5"/>
+              <path d="M5 19h14"/>
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
+  </section>
+
+  <!-- Quiet Sign Out at bottom -->
+  <div class="profile-footer-action" id="profile-signout-wrap">
+    <button type="button" id="sign-out-btn" class="profile-signout-btn">Sign Out</button>
   </div>
 
 </main>

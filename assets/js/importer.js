@@ -475,7 +475,7 @@ window.ArchiveImporter = (function () {
 
   async function maybeAutoSyncSimkl() {
     const simkl = window.ArchiveAPI.getIntegrations()?.simkl;
-    if (!simkl?.access_token || !simkl.auto_sync_on_open) return null;
+    if (!simkl?.access_token) return null;
 
     const last = simkl.last_sync_at ? new Date(simkl.last_sync_at).getTime() : 0;
     if (Date.now() - last < AUTO_SYNC_INTERVAL_MS) return null;
